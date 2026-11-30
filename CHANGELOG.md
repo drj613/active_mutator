@@ -6,6 +6,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ## [Unreleased]
 
+## [0.9.0] - 2026-11-30
+
 - Remember verified killing examples across runs and try their groups first.
 - Add `--incremental` to carry kills, survivors, and audit evidence forward
   when the mutant and its covering tests are unchanged.
