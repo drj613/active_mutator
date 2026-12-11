@@ -6,6 +6,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ## [Unreleased]
 
+## [0.9.1] - 2026-12-11
+
+- Partial baseline refreshes no longer re-run examples from deleted or
+  missing spec files when a source file they covered also changed (#60).
+
 ## [0.9.0] - 2026-11-30
 
 - Remember verified killing examples across runs and try their groups first.
