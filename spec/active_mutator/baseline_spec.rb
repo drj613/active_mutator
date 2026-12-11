@@ -586,6 +586,41 @@ RSpec.describe ActiveMutator::Baseline do
       expect(baseline).not_to have_received(:run_rspec)
       expect(map.records.keys).to eq(["./spec/a_spec.rb[1:1]"])
     end
+
+    it "re-runs only surviving covering examples when a spec file is deleted alongside a changed source file" do
+      File.write(File.join(@tmp, "spec/b_spec.rb"), "RSpec.describe(A) { it { A.new.x } }\n")
+      write_cache(baseline.send(:current_digests),
+                  records: { "./spec/a_spec.rb[1:1]" => a_hit, "./spec/b_spec.rb[1:1]" => a_hit })
+      File.delete(File.join(@tmp, "spec/b_spec.rb"))
+      File.write(File.join(@tmp, "lib/a.rb"), "class A; def x = 2; end\n")
+      fake_child(payload: { "records" => { "./spec/a_spec.rb[1:1]" => a_hit }, "times" => { "./spec/a_spec.rb[1:1]" => 0.1 } })
+
+      map = baseline.coverage_map
+
+      expect(baseline.last_refresh).to eq(:partial)
+      expect(baseline).to have_received(:run_rspec).with(
+        a_string_matching(%r{/partial-[^/]+/coverage.json\z}),
+        ["./spec/a_spec.rb[1:1]"]
+      )
+      expect(map.records.keys).to eq(["./spec/a_spec.rb[1:1]"])
+    end
+
+    it "skips running rspec when the only covering spec for a changed source file was deleted" do
+      File.write(File.join(@tmp, "lib/b.rb"), "class B; def y = 1; end\n")
+      File.write(File.join(@tmp, "spec/b_spec.rb"), "RSpec.describe(B) { it { B.new.y } }\n")
+      b_hit = [[File.join(@tmp, "lib/b.rb"), 1]]
+      write_cache(baseline.send(:current_digests),
+                  records: { "./spec/a_spec.rb[1:1]" => a_hit, "./spec/b_spec.rb[1:1]" => b_hit })
+      File.delete(File.join(@tmp, "spec/b_spec.rb"))
+      File.write(File.join(@tmp, "lib/b.rb"), "class B; def y = 2; end\n")
+      allow(baseline).to receive(:run_rspec)
+
+      map = baseline.coverage_map
+
+      expect(baseline.last_refresh).to eq(:partial)
+      expect(baseline).not_to have_received(:run_rspec)
+      expect(map.records.keys).to eq(["./spec/a_spec.rb[1:1]"])
+    end
   end
 
   describe "merging a partial run" do

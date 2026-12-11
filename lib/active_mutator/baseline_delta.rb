@@ -1,3 +1,5 @@
+require "set"
+
 module ActiveMutator
   # Decides how to refresh a stale coverage cache: surgically (re-run only
   # affected spec files / examples) or fully (the safe fallback). Rules per
@@ -66,14 +68,30 @@ module ActiveMutator
 
       # An example id passed alongside its own file makes RSpec run ONLY the
       # listed ids from that file, so a changed spec file's new examples would
-      # never be recorded. A whole-file rerun subsumes the ids.
+      # never be recorded. A whole-file rerun subsumes the ids, and examples
+      # from deleted or missing spec files must be dropped rather than re-run.
       rerun_spec_files = rerun_spec_files.uniq.sort
-      rerun_example_ids = rerun_example_ids.reject { |id| rerun_spec_files.include?(spec_file_of(id)) }
+      drop_set = drop_example_ids.to_set
+      rerun_example_ids = rerun_example_ids.uniq.reject do |id|
+        spec_rel = spec_file_of(id)
+        if drop_set.include?(id) || rerun_spec_files.include?(spec_rel)
+          true
+        elsif missing_spec_file?(spec_rel, new_digests: new_digests, root: root)
+          drop_example_ids << id
+        end
+      end
       Delta.new(full: false,
                 rerun_spec_files: rerun_spec_files,
-                rerun_example_ids: rerun_example_ids.uniq.sort,
+                rerun_example_ids: rerun_example_ids.sort,
                 drop_example_ids: drop_example_ids.uniq.sort,
                 drop_source_files: drop_source_files.uniq.sort)
+    end
+
+    # A stale coverage map can hold an example id whose spec file was not in
+    # old_digests and no longer exists on disk. Skip the disk check when root
+    # itself is absent (pure digest unit tests) or new_digests already lists it.
+    def self.missing_spec_file?(spec_rel, new_digests:, root:)
+      !new_digests.key?(spec_rel) && Dir.exist?(root) && !File.exist?(File.expand_path(spec_rel, root))
     end
 
     def self.full_trigger?(rel, spec_paths: ["spec"])

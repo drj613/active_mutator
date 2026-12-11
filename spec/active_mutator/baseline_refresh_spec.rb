@@ -107,6 +107,32 @@ RSpec.describe "Baseline delta refresh", :integration do
     end
   end
 
+  it "drops a deleted covering spec instead of re-running it when its source file changes (#60)" do
+    with_fixture_copy do |root|
+      extra_spec = File.join(root, "spec", "extra_spec.rb")
+      File.write(extra_spec, <<~RUBY)
+        RSpec.describe Calculator do
+          it "also covers eligible?" do
+            expect(Calculator.new.eligible?(20)).to eq("yes")
+          end
+        end
+      RUBY
+
+      baseline = ActiveMutator::Baseline.new(root: root)
+      calculator = File.join(root, "lib/calculator.rb")
+      map1 = baseline.coverage_map
+      expect(map1.examples_covering_file(calculator)).to include("./spec/extra_spec.rb[1:1]")
+
+      File.delete(extra_spec)
+      File.write(calculator, File.read(calculator).sub("42", "43"))
+
+      map2 = baseline.coverage_map
+      expect(baseline.last_refresh).to eq(:partial)
+      expect(map2.records.keys).not_to include("./spec/extra_spec.rb[1:1]")
+      expect(map2.examples_for(calculator, 3..3)).not_to be_empty
+    end
+  end
+
   it "falls back to full re-run when a support file appears" do
     with_fixture_copy do |root|
       baseline = ActiveMutator::Baseline.new(root: root)

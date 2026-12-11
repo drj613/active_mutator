@@ -362,5 +362,20 @@ RSpec.describe ActiveMutator::CLI do
         .to output(/invalid option/).to_stderr
       expect(code).to eq(2)
     end
+
+    it "exits 2 on BaselineFailed even when --allow-empty is passed" do
+      runner = instance_double(ActiveMutator::Runner)
+      allow(ActiveMutator::Runner).to receive(:new).and_return(runner)
+      allow(runner).to receive(:call).and_raise(
+        ActiveMutator::BaselineFailed, "partial baseline run failed, fix the suite before mutating"
+      )
+
+      code = nil
+      expect do
+        expect { code = described_class.run(["--allow-empty"]) }
+          .not_to output.to_stdout
+      end.to output(/partial baseline run failed/).to_stderr
+      expect(code).to eq(2)
+    end
   end
 end
