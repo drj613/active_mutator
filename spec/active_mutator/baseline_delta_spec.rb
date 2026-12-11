@@ -1,3 +1,6 @@
+require "fileutils"
+require "tmpdir"
+
 RSpec.describe ActiveMutator::BaselineDelta do
   let(:root) { "/project" }
 
@@ -60,6 +63,85 @@ RSpec.describe ActiveMutator::BaselineDelta do
     delta = compute({ "spec/a_spec.rb" => "x" }, {})
     expect(delta.full?).to be(false)
     expect(delta.drop_example_ids).to eq(["./spec/a_spec.rb[1:1]"])
+  end
+
+  it "does not re-run examples from a deleted spec file that covered a changed source file" do
+    recs = {
+      "./spec/gone_spec.rb[1:1]" => [["/project/lib/a.rb", 1]],
+      "./spec/keep_spec.rb[1:1]" => [["/project/lib/a.rb", 2]]
+    }
+    delta = compute(
+      { "lib/a.rb" => "1", "spec/gone_spec.rb" => "x", "spec/keep_spec.rb" => "k" },
+      { "lib/a.rb" => "2", "spec/keep_spec.rb" => "k" },
+      recs: recs
+    )
+    expect(delta.full?).to be(false)
+    expect(delta.rerun_example_ids).to eq(["./spec/keep_spec.rb[1:1]"])
+    expect(delta.drop_example_ids).to eq(["./spec/gone_spec.rb[1:1]"])
+  end
+
+  it "does not re-run examples from a deleted spec file that covered a deleted source file" do
+    recs = {
+      "./spec/gone_spec.rb[1:1]" => [["/project/lib/a.rb", 1]],
+      "./spec/keep_spec.rb[1:1]" => [["/project/lib/a.rb", 2]]
+    }
+    delta = compute(
+      { "lib/a.rb" => "1", "spec/gone_spec.rb" => "x", "spec/keep_spec.rb" => "k" },
+      { "spec/keep_spec.rb" => "k" },
+      recs: recs
+    )
+    expect(delta.rerun_example_ids).to eq(["./spec/keep_spec.rb[1:1]"])
+    expect(delta.drop_example_ids).to eq(["./spec/gone_spec.rb[1:1]"])
+    expect(delta.drop_source_files).to eq(["/project/lib/a.rb"])
+  end
+
+  it "deduplicates rerun_example_ids when multiple changed source files share a covering example" do
+    recs = {
+      "./spec/a_spec.rb[1:1]" => [["/project/lib/a.rb", 1], ["/project/lib/b.rb", 1]]
+    }
+    delta = compute(
+      { "lib/a.rb" => "1", "lib/b.rb" => "1" },
+      { "lib/a.rb" => "2", "lib/b.rb" => "2" },
+      recs: recs
+    )
+    expect(delta.rerun_example_ids).to eq(["./spec/a_spec.rb[1:1]"])
+  end
+
+  it "drops stale rerun example ids whose spec file is missing on disk" do
+    Dir.mktmpdir do |dir|
+      FileUtils.mkdir_p(File.join(dir, "spec"))
+      File.write(File.join(dir, "spec/keep_spec.rb"), "RSpec.describe(Object) {}\n")
+      recs = {
+        "./spec/ghost_spec.rb[1:1]" => [[File.join(dir, "lib/a.rb"), 1]],
+        "./spec/keep_spec.rb[1:1]" => [[File.join(dir, "lib/a.rb"), 2]]
+      }
+      delta = described_class.compute(
+        old_digests: { "lib/a.rb" => "1", "spec/keep_spec.rb" => "k" },
+        new_digests: { "lib/a.rb" => "2", "spec/keep_spec.rb" => "k" },
+        coverage_map: coverage_map(recs),
+        root: dir
+      )
+      expect(delta.full?).to be(false)
+      expect(delta.rerun_example_ids).to eq(["./spec/keep_spec.rb[1:1]"])
+      expect(delta.drop_example_ids).to eq(["./spec/ghost_spec.rb[1:1]"])
+    end
+  end
+
+  it "keeps rerun example ids listed in new_digests without requiring them on disk" do
+    Dir.mktmpdir do |dir|
+      recs = {
+        "./spec/gone_spec.rb[1:1]" => [[File.join(dir, "lib/a.rb"), 1]],
+        "./spec/keep_spec.rb[1:1]" => [[File.join(dir, "lib/a.rb"), 2]]
+      }
+      delta = described_class.compute(
+        old_digests: { "lib/a.rb" => "1", "spec/gone_spec.rb" => "x", "spec/keep_spec.rb" => "k" },
+        new_digests: { "lib/a.rb" => "2", "spec/keep_spec.rb" => "k" },
+        coverage_map: coverage_map(recs),
+        root: dir
+      )
+      expect(delta.rerun_example_ids).to eq(["./spec/keep_spec.rb[1:1]"])
+      expect(delta.drop_example_ids).to eq(["./spec/gone_spec.rb[1:1]"])
+    end
   end
 
   it "drops a deleted source file from records" do
@@ -130,9 +212,6 @@ RSpec.describe ActiveMutator::BaselineDelta do
   end
 
   describe "newly-covering candidates (#11)" do
-    require "fileutils"
-    require "tmpdir"
-
     def project(files)
       Dir.mktmpdir do |dir|
         files.each do |rel, content|
