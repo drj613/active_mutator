@@ -291,17 +291,69 @@ alongside the coverage cache in CI.
 ### Incremental runs
 
 Run `bundle exec active_mutator --incremental` to save killed and surviving
-verdicts in `.active_mutator/verdicts.json`. Restore the file with the coverage
-cache in CI. Each subsequent incremental run refreshes coverage before checking
-the mutant's source file, edit, covering example IDs, covering spec files, and
-application files the covering examples executed during baseline. Class-body
-mutants also check the broader set used for escalation. Changes to the gem,
-Ruby, operators, or shared test setup rebuild coverage and invalidate verdicts.
+verdicts per context hash in `.active_mutator/verdicts/<context>.json`. Restore
+`.active_mutator/verdicts` with the coverage cache in CI. Each subsequent
+incremental run refreshes coverage before checking the mutant's source file,
+edit, covering example IDs, covering spec files, and application files the
+covering examples executed during baseline. Class-body mutants also check the
+broader set used for escalation. Changes to the gem, Ruby, operators, or shared
+test setup write to a new context file so other branches keep their verdicts.
 Shared setup includes RSpec options, required setup files, Rails schema files,
 and data and support files under the configured spec paths. RSpec's example
 status file is excluded when the suite does not use it to select examples.
-Entries have no age limit. Plain and incremental runs share the coverage cache.
-A different absolute checkout path rebuilds coverage before checking verdicts.
+Plain and incremental runs share the coverage cache. A different absolute checkout
+path rebuilds coverage before checking verdicts.
+
+Merge stores written by parallel CI matrix jobs into a single directory or file:
+
+    bundle exec active_mutator verdicts merge .active_mutator/verdicts job-1/ job-2/
+
+For matching keys, `merge` keeps one entry when signatures match and keeps the
+newer entry (`updated_at`) when signatures differ. Prune entries for deleted
+files, stale contexts, and aged entries (default: no age limit):
+
+    bundle exec active_mutator verdicts prune --older-than 30d
+
+Example GitHub Actions matrix recipe (run matrix jobs against the restored cache,
+upload per-job verdict directories, then merge, prune, and save the cache):
+
+```yaml
+jobs:
+  mutate:
+    strategy:
+      matrix:
+        shard: [0, 1, 2, 3]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/cache/restore@v4
+        with:
+          path: .active_mutator
+          key: mutator-${{ hashFiles('Gemfile.lock') }}-${{ github.ref_name }}
+          restore-keys: mutator-${{ hashFiles('Gemfile.lock') }}-
+      - run: bundle exec active_mutator --incremental ...
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: verdicts-${{ matrix.shard }}
+          path: .active_mutator/verdicts
+
+  merge-verdicts:
+    needs: mutate
+    if: always()
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: verdicts-*
+          path: incoming-verdicts
+      - run: |
+          bundle exec active_mutator verdicts merge .active_mutator/verdicts incoming-verdicts/verdicts-*
+          bundle exec active_mutator verdicts prune --older-than 30d
+      - uses: actions/cache/save@v4
+        with:
+          path: .active_mutator
+          key: mutator-${{ hashFiles('Gemfile.lock') }}-${{ github.ref_name }}-${{ github.run_id }}
+```
 
 Timeouts, errors, and skipped mutants run again (timeouts and errors are not
 cached and count against the cap budget on subsequent runs). Coverage and
@@ -320,7 +372,10 @@ callers should check `"capped" > 0` rather than comparing `"planned"` to
 `--max-mutants`. Aborted `--incremental` runs (`SIGTERM`, `SIGINT`,
 `--max-rss`) save finalized verdicts completed before the abort without pruning
 untouched entries (excluding un-escalated class-body survivors if Phase 2 has
-not finished).
+not finished). After a setup change (`Gemfile.lock`, `db/schema.rb`, etc.)
+starts a new context file, prior `<context>.json` files in
+`.active_mutator/verdicts/` steer capped `--incremental` runs toward mutants
+with no stored verdict (and then oldest `updated_at`) first.
 
 An unscoped `--incremental --audit-tests` run uses cached audit evidence and runs
 any remaining checks. Baseline coverage misses dependencies used only during
