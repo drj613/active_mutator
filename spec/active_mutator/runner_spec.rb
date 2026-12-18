@@ -139,6 +139,17 @@ RSpec.describe ActiveMutator::Runner do
     expect(reporter).to be_a(ActiveMutator::Reporter::Github)
   end
 
+  it "builds a Markdown reporter for :markdown format with root and per_file and Json with root" do
+    md_config = config.with(format: :markdown, markdown_per_file: 4)
+    md = described_class.new(md_config).instance_variable_get(:@reporter)
+    expect(md).to be_a(ActiveMutator::Reporter::Markdown)
+    expect(md.instance_variable_get(:@root)).to eq("/project")
+    expect(md.instance_variable_get(:@per_file)).to eq(4)
+
+    json = described_class.new(config.with(format: :json)).instance_variable_get(:@reporter)
+    expect(json.instance_variable_get(:@root)).to eq("/project")
+  end
+
   describe "#call adaptive-timeout wiring" do
     let(:reporter) do
       r = Object.new
@@ -1227,6 +1238,21 @@ RSpec.describe ActiveMutator::Runner do
         expect(parsed["pre_resolved"]).to eq({})
       end
     end
+
+      it "passes fingerprints to a reporter that accepts them" do
+        Dir.mktmpdir do |dir|
+          m = mutation(line: 1)
+          reporter = instance_double(ActiveMutator::Reporter::Markdown, on_result: nil, summary: nil,
+                                                                         :fingerprints= => nil)
+          runner = described_class.new(config.with(root: dir), reporter: reporter)
+          stub_call_collaborators(runner, [m])
+          allow(ActiveMutator::Scheduler).to receive(:new).and_return(instance_double(ActiveMutator::Scheduler, run: []))
+
+          runner.call
+
+          expect(reporter).to have_received(:fingerprints=).with(hash_including(m => kind_of(ActiveMutator::Fingerprint)))
+        end
+      end
 
     describe "empty plan" do
       def run_empty(cfg, found: nil)

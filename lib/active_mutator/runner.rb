@@ -219,6 +219,7 @@ module ActiveMutator
       @reporter.coverage_map = map if @reporter.respond_to?(:coverage_map=)
 
       fingerprints = Fingerprint.for_mutations(mutations, root: @config.root)
+      @reporter.fingerprints = fingerprints if @reporter.respond_to?(:fingerprints=)
       ledger = AcceptedLedger.load(@config.root)
       scanned_files = prune_scope(subjects)
       warn_stale(ledger, fingerprints.values, scanned_files)
@@ -521,7 +522,8 @@ module ActiveMutator
 
     def build_reporter
       case @config.format
-      when :json then Reporter::Json.new
+      when :json then Reporter::Json.new(root: @config.root)
+      when :markdown then Reporter::Markdown.new(root: @config.root, per_file: @config.markdown_per_file)
       when :stryker_json then Reporter::StrykerJson.new(root: @config.root)
       when :github then Reporter::Github.new(root: @config.root)
       else Reporter::Terminal.new

@@ -5,22 +5,29 @@ RSpec.describe ActiveMutator::Reporter::Json do
   let(:out) { StringIO.new }
   subject(:reporter) { described_class.new(out: out) }
 
-  it "emits machine-readable results" do
+  it "keeps relative_path private" do
+    expect(reporter).not_to respond_to(:relative_path)
+  end
+
+  it "emits machine-readable results with stable id, operator, and repo-relative path" do
     subject_ = ActiveMutator::Subject.new(
-      name: "Calculator#discount", file: "lib/calculator.rb",
+      name: "Calculator#discount", file: "/home/runner/work/app/lib/calculator.rb",
       byte_range: 0...1, line_range: 10..13, constant_scope: "Calculator", kind: :instance
     )
     mutation = ActiveMutator::Mutation.new(
       subject: subject_,
-      edit: ActiveMutator::Edit.new(range: 5...6, replacement: "<=", description: "replace `<` with `<=`"),
+      edit: ActiveMutator::Edit.new(range: 5...6, replacement: "<=", description: "replace `<` with `<=`",
+                                    operator: "ConditionalBoundary"),
       original_snippet: "<", line: 11,
       mutated_file_source: "", mutated_def_source: "", mutated_def_line: 10
     )
     result = ActiveMutator::Result.new(mutation: mutation, status: :survived, details: nil)
-    reporter.on_result(result) # must be a no-op, not crash
-    reporter.summary([result], invalid_count: 1)
+    json_with_root = described_class.new(root: "/home/runner/work/app/", out: out)
+    json_with_root.on_result(result) # must be a no-op, not crash
+    json_with_root.summary([result], invalid_count: 1)
 
     data = JSON.parse(out.string)
+    expected_fp = ActiveMutator::Fingerprint.for_mutations([mutation], root: "/home/runner/work/app").fetch(mutation)
     expect(data["score"]).to eq(0.0)
     expect(data["score_total"]).to eq(0.0)
     expect(data["score_covered"]).to eq(0.0)
@@ -35,10 +42,13 @@ RSpec.describe ActiveMutator::Reporter::Json do
     )
     expect(data["invalid"]).to eq(1)
     expect(data["results"].first).to include(
+      "id" => expected_fp.id,
+      "operator" => "ConditionalBoundary",
       "subject" => "Calculator#discount",
       "status" => "survived",
       "description" => "replace `<` with `<=`",
-      "file" => "lib/calculator.rb",
+      "file" => "/home/runner/work/app/lib/calculator.rb",
+      "path" => "lib/calculator.rb",
       "line" => 11,
       "original" => "<",
       "replacement" => "<=",
@@ -46,6 +56,25 @@ RSpec.describe ActiveMutator::Reporter::Json do
       "killed_by" => []
     )
     expect(data["exit_reason"]).to eq("unaccepted_survivors")
+  end
+
+  it "uses precomputed fingerprints when injected and falls back to file when root is nil" do
+    res = result_with(:survived, nil)
+    fp = ActiveMutator::Fingerprint.new(
+      file: "lib/calculator.rb", subject: "Calculator#discount", description: "d",
+      original_snippet: "<", ordinal: 3
+    )
+    injected = described_class.new(out: out, fingerprints: { res.mutation => fp })
+    injected.summary([res], invalid_count: 0)
+    expect(JSON.parse(out.string).fetch("results").first["id"]).to eq(fp.id)
+
+    out.truncate(0)
+    out.rewind
+    reporter.fingerprints = { res.mutation => fp }
+    reporter.summary([res], invalid_count: 0)
+    entry = JSON.parse(out.string).fetch("results").first
+    expect(entry["id"]).to eq(fp.id)
+    expect(entry["path"]).to eq("lib/calculator.rb")
   end
 
   it "lists the examples that killed each mutant" do

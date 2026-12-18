@@ -67,8 +67,14 @@ RSpec.describe ActiveMutator::CLI do
       expect(described_class.parse(["--format", "stryker-json"]).format).to eq(:stryker_json)
     end
 
-    it "parses --format github" do
-      expect(described_class.parse(["--format", "github"]).format).to eq(:github)
+    it "parses --format markdown and --markdown-per-file" do
+      config = described_class.parse(["--format", "markdown", "--markdown-per-file", "3"])
+      expect(config.format).to eq(:markdown)
+      expect(config.markdown_per_file).to eq(3)
+      expect(described_class.parse([]).markdown_per_file).to eq(7)
+      expect(described_class.parse(["--markdown-per-file", "1"]).markdown_per_file).to eq(1)
+      expect { described_class.parse(["--markdown-per-file", "0"]) }
+        .to raise_error(OptionParser::InvalidArgument, /--markdown-per-file must be >= 1/)
     end
 
     it "defaults jobs to half the CPU count, minimum 1" do
@@ -76,6 +82,10 @@ RSpec.describe ActiveMutator::CLI do
       expect(described_class.parse([]).jobs).to eq(4)
       allow(Etc).to receive(:nprocessors).and_return(1)
       expect(described_class.parse([]).jobs).to eq(1)
+    end
+
+    it "parses --format github" do
+      expect(described_class.parse(["--format", "github"]).format).to eq(:github)
     end
 
     it "documents every option in --help" do
@@ -96,6 +106,7 @@ RSpec.describe ActiveMutator::CLI do
         "Mutate matching subjects: Foo::Bar#baz, Foo::Bar, Foo::Bar*, Foo::Bar#*",
         "Concurrent workers (default: half the CPU count)",
         "Output format",
+        "Max survivors/uncovered per file shown inline in markdown output (default: 7)",
         "File to require before mutating (repeatable; adds to config-file requires)",
         "Ruby file defining a custom operator, loaded before analysis (repeatable)",
         "Mutate class-level code: macros, constants, DSL lambdas (default: on)",

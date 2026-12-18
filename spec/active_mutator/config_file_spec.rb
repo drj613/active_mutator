@@ -135,7 +135,7 @@ RSpec.describe ActiveMutator::ConfigFile do
   it "lists the valid formats in the format error" do
     write_config("format: xml\n")
     expect { described_class.load(root) }
-      .to raise_error(ActiveMutator::Error, /terminal, json, stryker-json, github/)
+      .to raise_error(ActiveMutator::Error, /terminal, json, stryker-json, github, markdown/)
   end
 
   it "raises when a list key is not a list" do
@@ -239,6 +239,13 @@ RSpec.describe ActiveMutator::ConfigFile do
     expect(described_class.load(root)).to eq(events_file: "tmp/run.ndjson")
     write_config("events_file: 3\n")
     expect { described_class.load(root) }.to raise_error(ActiveMutator::Error, ".active_mutator.yml: events_file must be a string")
+  end
+
+  it "accepts markdown_per_file as a positive integer" do
+    write_config("markdown_per_file: 12\nformat: markdown\n")
+    expect(described_class.load(root)).to eq(markdown_per_file: 12, format: :markdown)
+    write_config("markdown_per_file: 0\n")
+    expect { described_class.load(root) }.to raise_error(ActiveMutator::Error, /markdown_per_file must be >= 1/)
   end
 
   it "rejects a non-boolean class_level" do
