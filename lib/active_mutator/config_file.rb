@@ -17,6 +17,7 @@ module ActiveMutator
       "timeout_floor" => :number,
       "browser_boot_seconds" => :number,
       "fail_at" => :score,
+      "fail_at_covered" => :score,
       "exclude" => :string_list,
       "serial_patterns" => :string_list,
       "spec_paths" => :nonempty_string_list,

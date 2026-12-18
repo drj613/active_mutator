@@ -58,7 +58,10 @@ changed and nothing noticed. A survivor is not a hypothetical. It is the
 exact line, the exact before and after diff, and proof that no assertion
 depends on the difference.
 
-Mutation score is `(killed + timeout) / (killed + timeout + survived + error)`.
+Total mutation score is `(killed + timeout) / (killed + timeout + survived + uncovered + error)`
+(counting uncovered mutants as misses), and covered score leaves `uncovered` out:
+`(killed + timeout) / (killed + timeout + survived + error)`. `accepted` and
+`skipped` stay out of both.
 100% is usually not the right target. Some mutants are behaviorally
 *equivalent* to the original and can never be killed by any test. That is
 why active_mutator has a committed acceptance ledger. It lets you close
@@ -110,7 +113,7 @@ error: 0
 uncovered: 1
 accepted: 1
 invalid (discarded): 2
-Mutation score: 93.8%
+Mutation score: 88.2% (covered: 93.8%)
 
 Surviving mutants:
 
@@ -136,8 +139,8 @@ discarded before scheduling and reported as a count only.
 
 | Exit | When |
 |---|---|
-| `0` | no unaccepted survivors or errors (only `uncovered` or `accepted` results count as clean), or the score meets `--fail-at` |
-| `1` | unaccepted survivors or errors (with `--fail-at`, only when the score is below it), or an empty plan (below) |
+| `0` | no unaccepted survivors or errors (only `uncovered` or `accepted` results count as clean), or the total score meets `--fail-at` (or covered score meets `--fail-at-covered`) |
+| `1` | unaccepted survivors or errors (with `--fail-at` / `--fail-at-covered`, when the respective score is below it, including uncovered misses for `--fail-at`), or an empty plan (below) |
 | `2` | a usage or setup problem: a bad flag or config file, or a red baseline suite |
 | `3` | the run reached `--max-rss` and stopped |
 | `130` | the run was stopped by SIGINT (Ctrl-C) |
@@ -220,12 +223,13 @@ Statuses: `killed` (test failed, this is good), `survived` (test gap),
 `timeout` (counts as detected), `uncovered` (no covering example, this is
 coverage debt), `accepted` (known-equivalent, see ledger), `error`,
 `invalid` (discarded).
-Exit code is 1 if unaccepted survivors exist (or, with `--fail-at`, if the
-score is below the threshold). Mistyped positional paths (a file that
-doesn't exist, or a non-`.rb` file) are an error (exit 2) instead of a
+Exit code is 1 if unaccepted survivors or errors exist (or, with `--fail-at`,
+if total score is below the threshold; with `--fail-at-covered`, if covered score
+is below it). Mistyped positional paths (a file that doesn't exist, or a non-`.rb` file) are an error (exit 2) instead of a
 vacuous green run.
 
-Score = (killed + timeout) / (killed + timeout + survived + error).
+Total score = (killed + timeout) / (killed + timeout + survived + uncovered + error).
+Covered score = (killed + timeout) / (killed + timeout + survived + error).
 
 ## The dev loop
 
@@ -415,7 +419,8 @@ projects used to tell a docs-only PR from a broken `--since` range.
 | `--events FILE` | none | write the same events as NDJSON, one object per line, flushed as they happen |
 | `--sample-interval S` | 5 | seconds between memory samples with `--diagnostics`, `--events`, or `--max-rss` |
 | `--max-rss SIZE` | none | stop the run and exit 3 when the gem's total memory reaches SIZE (`6G`, `6144M`, or plain MB); warns once at 90% |
-| `--fail-at SCORE` | none (strict) | exit 0 if score >= SCORE even with survivors (opt-in relaxation for gradual adoption; 0 = report-only) |
+| `--fail-at SCORE` | none (strict) | exit 0 if total score >= SCORE even with misses (`0` = report-only) |
+| `--fail-at-covered SCORE` | none (strict) | exit 0 if covered score >= SCORE (ignores `uncovered` mutants) |
 
 `--spec-path` tells active_mutator where spec files live (coverage
 classification, digests, escalation); RSpec's own discovery is still the
@@ -443,7 +448,7 @@ Put team-wide settings in `.active_mutator.yml` at the project root; CLI
 flags override file values (`--require` and `--exclude` add to the file's
 lists; the first `--serial-pattern` replaces them). Recognized keys:
 `jobs`, `format`, `timeout_factor`, `timeout_floor`,
-`browser_boot_seconds`, `fail_at`, `exclude`, `serial_patterns`,
+`browser_boot_seconds`, `fail_at`, `fail_at_covered`, `exclude`, `serial_patterns`,
 `spec_paths` (where spec files live, relative to the project root;
 replaces the default `spec`),
 `requires`, `operators` (custom operator files, loaded before analysis; see

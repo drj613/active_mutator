@@ -539,13 +539,15 @@ file's size before the parse instead, at about 5 times the size.
 | `survived` | every covering example passed against the mutant | yes (denominator only) |
 | `timeout` | covering examples exceeded the computed budget | yes, as detected (numerator) |
 | `accepted` | matched a fingerprint in the acceptance ledger | no (reported, but excluded from the score) |
-| `uncovered` | no example covers the mutated line | no (reported loudly as coverage debt) |
-| `error` | the worker crashed, or the mutated code raised at `eval`/load time | reported separately, not scored |
+| `uncovered` | no example covers the mutated line | yes in `score_total` (denominator only); excluded from `score_covered` |
+| `error` | the worker crashed, or the mutated code raised at `eval`/load time | yes (denominator only) |
 | `skipped` | a class-body mutant whose closure couldn't be reloaded faithfully (cap exceeded, reopened constant, anonymous/native/multi-constant attacher — see §4a) | no (listed under "Skipped mutants", excluded from the score; progress char `-`, Stryker `Ignored`) |
 | `invalid` | the mutated text failed to re-parse (discarded before scheduling) | no |
 
-`score = (killed + timeout) / (killed + timeout + survived)`. The process
-exit code is `1` iff any **unaccepted** survivor exists.
+`total = (killed + timeout) / (killed + timeout + survived + uncovered + error)`
+and `covered = (killed + timeout) / (killed + timeout + survived + error)`. Without
+`--fail-at` / `--fail-at-covered`, the process exit code is `1` iff any unaccepted
+survivor or worker error exists.
 
 ## 8. Acceptance ledger and fingerprints
 

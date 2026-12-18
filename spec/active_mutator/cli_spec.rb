@@ -99,7 +99,8 @@ RSpec.describe ActiveMutator::CLI do
         "File to require before mutating (repeatable; adds to config-file requires)",
         "Ruby file defining a custom operator, loaded before analysis (repeatable)",
         "Mutate class-level code: macros, constants, DSL lambdas (default: on)",
-        "Exit 0 if mutation score >= SCORE even with survivors (default: any survivor fails)",
+        "Exit 0 if total mutation score >= SCORE even with misses (default: any survivor/error fails)",
+        "Exit 0 if covered mutation score >= SCORE (ignores uncovered mutants)",
         "Ignore cached coverage map",
         "Reuse verdicts for unchanged mutants",
         "After a full run, find tests that cover killed mutants but never kill one (slower; meant for nightly runs)",
@@ -247,6 +248,17 @@ RSpec.describe ActiveMutator::CLI do
 
     it "defaults fail_at to nil" do
       expect(described_class.parse([]).fail_at).to be_nil
+    end
+
+    it "parses --fail-at-covered within 0..100 and rejects out-of-range values" do
+      expect(described_class.parse([]).fail_at_covered).to be_nil
+      expect(described_class.parse(["--fail-at-covered", "0"]).fail_at_covered).to eq(0.0)
+      expect(described_class.parse(["--fail-at-covered", "92.5"]).fail_at_covered).to eq(92.5)
+      expect(described_class.parse(["--fail-at-covered", "100"]).fail_at_covered).to eq(100.0)
+      expect { described_class.parse(["--fail-at-covered", "101"]) }
+        .to raise_error(OptionParser::InvalidArgument, /must be within 0\.\.100/)
+      expect { described_class.parse(["--fail-at-covered", "-1"]) }
+        .to raise_error(OptionParser::InvalidArgument, /must be within 0\.\.100/)
     end
 
     it "collects repeatable --operator paths" do

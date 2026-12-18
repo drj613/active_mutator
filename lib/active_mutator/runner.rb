@@ -170,16 +170,23 @@ module ActiveMutator
     end
 
     def exit_code(results)
-      undetected = results.count { |r| %i[survived error].include?(r.status) }
-      return 0 if undetected.zero?
-      return 1 unless @config.fail_at
+      counts = Reporter::Terminal.counts(results)
+      detected = counts.fetch(:killed) + counts.fetch(:timeout)
+      covered_misses = counts.fetch(:survived) + counts.fetch(:error)
+      total_misses = covered_misses + counts.fetch(:uncovered)
+      return covered_misses.zero? ? 0 : 1 if !@config.fail_at && !@config.fail_at_covered
+      return 1 if @config.fail_at && !meets_threshold?(detected, total_misses, @config.fail_at)
+      return 1 if @config.fail_at_covered && !meets_threshold?(detected, covered_misses, @config.fail_at_covered)
 
-      detected = results.count { |r| %i[killed timeout].include?(r.status) }
-      score = detected * 100.0 / (detected + undetected)
-      score >= @config.fail_at ? 0 : 1
+      0
     end
 
     private
+
+    def meets_threshold?(detected, misses, threshold)
+      total = detected + misses
+      total.zero? || (detected * 100.0 / total) >= threshold
+    end
 
     def run
       inputs = RunInputs.new(@config)
@@ -308,7 +315,7 @@ module ActiveMutator
     def aborted_exit(error)
       counts = Reporter::Terminal.counts(error.results)
       @events.emit(:abort, reason: error.reason, in_flight: error.in_flight, planned: @planned,
-                           counts: counts, score: error.results.empty? ? nil : Reporter::Terminal.score(counts))
+                           counts: counts, score: Reporter::Terminal.total_score(counts))
       unless @reported
         @reporter.summary(error.results, invalid_count: @invalid_count || 0,
                                          aborted: { reason: error.reason, in_flight: error.in_flight, planned: @planned })

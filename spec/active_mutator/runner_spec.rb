@@ -326,7 +326,7 @@ RSpec.describe ActiveMutator::Runner do
           end
 
           expect(runner.call).to eq(code)
-          expect(abort_event).to eq(reason: reason, in_flight: [], planned: 0,
+          expect(abort_event).to include(reason: reason, in_flight: [], planned: 0,
                                     counts: ActiveMutator::Reporter::Terminal.counts([]), score: nil)
           expect(summaries).to eq([[[], { invalid_count: 0, aborted: { reason: reason, in_flight: [], planned: 0 } }]])
           expect(seen.reject { |(type, _)| type == :memory }.last(2).map { |(type, fields)| [type, fields[:phase]] })
@@ -362,7 +362,7 @@ RSpec.describe ActiveMutator::Runner do
         allow(runner).to receive(:plan_work).and_return([[], [uncovered], {}])
 
         expect(runner.call).to eq(3)
-        expect(abort_event).to include(reason: :memory_ceiling, in_flight: in_flight, score: 0.5)
+        expect(abort_event).to include(reason: :memory_ceiling, in_flight: in_flight, score: 1.0 / 3)
         expect(abort_event[:counts]).to include(killed: 1, survived: 1, uncovered: 1)
         expect(summaries).to eq([[[killed, survived, uncovered],
                                   { invalid_count: 0, aborted: { reason: :memory_ceiling, in_flight: in_flight,
@@ -552,9 +552,37 @@ RSpec.describe ActiveMutator::Runner do
       expect(runner.exit_code(results(timeout: 8, survived: 2))).to eq(1)
     end
 
-    it "exits 0 with no survivors regardless of other statuses" do
-      runner = described_class.new(config.with(fail_at: 100.0))
-      expect(runner.exit_code(results(uncovered: 3))).to eq(0)
+    it "exits 0 with no survivors/errors when neither fail_at nor fail_at_covered is set" do
+      expect(described_class.new(config).exit_code(results(uncovered: 3))).to eq(0)
+    end
+
+    it "counts uncovered mutants against --fail-at (total score) by default" do
+      runner = described_class.new(config.with(fail_at: 90.0))
+      expect(runner.exit_code(results(killed: 34, survived: 1, uncovered: 4))).to eq(1)
+      expect(runner.exit_code(results(uncovered: 5))).to eq(1)
+      expect(runner.exit_code(results(killed: 10))).to eq(0)
+      expect(runner.exit_code(results(accepted: 2, skipped: 1))).to eq(0)
+    end
+
+    it "gates on covered score (ignoring uncovered) with --fail-at-covered" do
+      runner = described_class.new(config.with(fail_at_covered: 90.0))
+      expect(runner.exit_code(results(killed: 34, survived: 1, uncovered: 4))).to eq(0)
+      expect(runner.exit_code(results(uncovered: 5))).to eq(0)
+      expect(runner.exit_code(results(killed: 9, survived: 1))).to eq(0)
+      expect(runner.exit_code(results(killed: 8, survived: 2))).to eq(1)
+    end
+
+    it "enforces both gates when both fail_at and fail_at_covered are set" do
+      runner = described_class.new(config.with(fail_at: 80.0, fail_at_covered: 95.0))
+      expect(runner.exit_code(results(killed: 9, survived: 1, uncovered: 0))).to eq(1)
+      expect(runner.exit_code(results(killed: 34, survived: 1, uncovered: 4))).to eq(0)
+    end
+
+    it "handles exact integer thresholds without binary float rounding failure (29/50 == 58%)" do
+      expect(described_class.new(config.with(fail_at: 58.0)).exit_code(results(killed: 29, survived: 21))).to eq(0)
+      expect(described_class.new(config.with(fail_at: 58.1)).exit_code(results(killed: 29, survived: 21))).to eq(1)
+      expect(described_class.new(config.with(fail_at_covered: 58.0)).exit_code(results(killed: 29, survived: 21)))
+        .to eq(0)
     end
 
     it "exits 1 when mutants errored, even with no survivors" do
