@@ -31,7 +31,7 @@ module ActiveMutator
         preload_helper: nil, serial_patterns: ["spec/system/", "spec/features/"],
         spec_paths: ["spec"],
         browser_boot_seconds: 15.0, accept_survivors: false, exclude: [],
-        max_mutants: nil, debug_plan: false, fail_at: nil, adaptive_timeout: true,
+        max_mutants: nil, debug_plan: false, fail_at: nil, fail_at_covered: nil, adaptive_timeout: true,
         operators: [], class_level: true, class_level_closure_cap: 10, allow_empty: false,
         diagnostics: false, events_file: nil, sample_interval: 5.0, max_rss: nil, audit_tests: false,
         fail_on_no_kills: false
@@ -101,9 +101,15 @@ module ActiveMutator
 
           options[:max_rss] = kb
         end
-        o.on("--fail-at SCORE", Float, "Exit 0 if mutation score >= SCORE even with survivors (default: any survivor fails)") do |v|
+        o.on("--fail-at SCORE", Float,
+             "Exit 0 if total mutation score >= SCORE even with misses (default: any survivor/error fails)") do |v|
           raise OptionParser::InvalidArgument, "--fail-at must be within 0..100" unless (0..100).cover?(v)
           options[:fail_at] = v
+        end
+        o.on("--fail-at-covered SCORE", Float,
+             "Exit 0 if covered mutation score >= SCORE (ignores uncovered mutants)") do |v|
+          raise OptionParser::InvalidArgument, "--fail-at-covered must be within 0..100" unless (0..100).cover?(v)
+          options[:fail_at_covered] = v
         end
       end.parse(argv)
       options.delete(:serial_patterns_replaced)

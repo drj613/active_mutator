@@ -22,6 +22,14 @@ RSpec.describe ActiveMutator::Reporter::Json do
 
     data = JSON.parse(out.string)
     expect(data["score"]).to eq(0.0)
+    expect(data["score_total"]).to eq(0.0)
+    expect(data["score_covered"]).to eq(0.0)
+    expect(data["score_statuses"]).to eq(
+      "detected" => %w[killed timeout],
+      "total" => %w[killed timeout survived uncovered error],
+      "covered" => %w[killed timeout survived error],
+      "excluded" => %w[accepted skipped]
+    )
     expect(data["counts"]).to eq(
       "killed" => 0, "survived" => 1, "timeout" => 0, "error" => 0, "uncovered" => 0, "accepted" => 0, "skipped" => 0
     )
@@ -78,6 +86,14 @@ RSpec.describe ActiveMutator::Reporter::Json do
     expect(data).to eq(
       "complete" => true,
       "score" => nil,
+      "score_total" => nil,
+      "score_covered" => nil,
+      "score_statuses" => {
+        "detected" => %w[killed timeout],
+        "total" => %w[killed timeout survived uncovered error],
+        "covered" => %w[killed timeout survived error],
+        "excluded" => %w[accepted skipped]
+      },
       "counts" => { "killed" => 0, "survived" => 0, "timeout" => 0, "error" => 0,
                     "uncovered" => 0, "accepted" => 0, "skipped" => 0 },
       "carried" => 0,
@@ -128,11 +144,31 @@ RSpec.describe ActiveMutator::Reporter::Json do
     expect(data).to include("complete" => true, "planned" => 2, "in_flight" => [])
   end
 
-  it "keeps a score and the count-derived exit_reason when empty_plan is false" do
+  it "keeps null scores when empty_plan is false and no scoreable mutants ran" do
     reporter.summary([], invalid_count: 0, empty_plan: false)
     data = JSON.parse(out.string)
-    expect(data["score"]).to eq(1.0)
+    expect(data["score"]).to be_nil
+    expect(data["score_total"]).to be_nil
+    expect(data["score_covered"]).to be_nil
     expect(data["exit_reason"]).to eq("clean")
+  end
+
+  it "reports score_total (counting uncovered) and score_covered (excluding uncovered)" do
+    results = Array.new(34) { result_with(:killed, nil) } +
+              [result_with(:survived, nil)] +
+              Array.new(4) { result_with(:uncovered, nil) }
+    reporter.summary(results, invalid_count: 0)
+    data = JSON.parse(out.string)
+    expect(data["score"]).to be_within(0.0001).of(34.0 / 39)
+    expect(data["score_total"]).to eq(data["score"])
+    expect(data["score_covered"]).to be_within(0.0001).of(34.0 / 35)
+
+    out.truncate(0)
+    out.rewind
+    reporter.summary(Array.new(5) { result_with(:uncovered, nil) }, invalid_count: 0)
+    uncovered_only = JSON.parse(out.string)
+    expect(uncovered_only["score_total"]).to eq(0.0)
+    expect(uncovered_only["score_covered"]).to be_nil
   end
 
   def result_with(status, details)

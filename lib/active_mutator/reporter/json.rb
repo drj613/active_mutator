@@ -3,6 +3,13 @@ require "json"
 module ActiveMutator
   module Reporter
     class Json
+      SCORE_STATUSES = {
+        "detected" => %w[killed timeout].freeze,
+        "total" => %w[killed timeout survived uncovered error].freeze,
+        "covered" => %w[killed timeout survived error].freeze,
+        "excluded" => %w[accepted skipped].freeze
+      }.freeze
+
       def initialize(out: $stdout)
         @out = out
       end
@@ -16,9 +23,14 @@ module ActiveMutator
       # --audit-tests ran.
       def summary(results, invalid_count:, empty_plan: false, aborted: nil, test_audit: nil)
         counts = Terminal.counts(results)
+        total = Terminal.total_score(counts)
+        covered = Terminal.covered_score(counts)
         @out.puts JSON.pretty_generate(
           "complete" => aborted.nil?,
-          "score" => score(results, counts, empty_plan, aborted),
+          "score" => total,
+          "score_total" => total,
+          "score_covered" => covered,
+          "score_statuses" => SCORE_STATUSES,
           "counts" => counts.transform_keys(&:to_s),
           "carried" => results.count(&:carried),
           "invalid" => invalid_count,
@@ -32,12 +44,6 @@ module ActiveMutator
       end
 
       private
-
-      def score(results, counts, empty_plan, aborted)
-        return nil if empty_plan || (aborted && results.empty?)
-
-        Terminal.score(counts)
-      end
 
       def exit_reason(counts, empty_plan, aborted, test_audit)
         return aborted[:reason] == :memory_ceiling ? "memory_ceiling" : "interrupted" if aborted

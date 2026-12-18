@@ -43,17 +43,18 @@ the tool re-runs the tests that exercise the changed line or lines:
   original (often an accidentally introduced infinite loop). It is counted
   as detected without needing a failing assertion.
 
-**Mutation score** is:
+**Mutation score** (total vs covered) is:
 
 ```
-score = (killed + timeout) / (killed + timeout + survived)
+total   = (killed + timeout) / (killed + timeout + survived + uncovered + error)
+covered = (killed + timeout) / (killed + timeout + survived + error)
 ```
 
-Mutants that never get a chance to run, because no test covers the mutated
-line at all, or because the mutated text doesn't even parse, are tracked
-separately (`uncovered`, `invalid`) and excluded from the score. They are
-diagnostic, not noise. `uncovered` in particular is a *stronger* signal
-than `survived`: it means no test exercises that code at all.
+`uncovered` counts against the total score so untested code cannot hide behind
+a high covered score, while `accepted` and `skipped` stay excluded from both.
+`uncovered` in particular is a *stronger* signal than `survived`: it means no
+test exercises that code at all. `invalid` mutants (text that doesn't parse) are
+discarded before execution.
 
 ## Equivalent mutants, and why 100% is the wrong target
 

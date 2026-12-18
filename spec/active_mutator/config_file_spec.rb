@@ -128,6 +128,8 @@ RSpec.describe ActiveMutator::ConfigFile do
     expect(described_class.load(root)).to eq(fail_at: 0.0)
     write_config("fail_at: 100\n")
     expect(described_class.load(root)).to eq(fail_at: 100.0)
+    write_config("fail_at_covered: 85.5\n")
+    expect(described_class.load(root)).to eq(fail_at_covered: 85.5)
   end
 
   it "lists the valid formats in the format error" do

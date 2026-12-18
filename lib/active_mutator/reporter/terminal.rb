@@ -35,7 +35,9 @@ module ActiveMutator
         if aborted
           print_aborted(aborted, results)
         elsif !empty_plan
-          @out.puts format("Mutation score: %.1f%%", score(counts) * 100)
+          total = self.class.format_score(self.class.total_score(counts))
+          covered = self.class.format_score(self.class.covered_score(counts))
+          @out.puts "Mutation score: #{total} (covered: #{covered})"
         end
         print_group("Surviving mutants:", results.select { |r| r.status == :survived })
         print_group("Errored mutants (not detected):", results.select { |r| r.status == :error })
@@ -51,19 +53,39 @@ module ActiveMutator
       # A timeout is a detection (the mutant changed behavior enough to hang,
       # the same convention as Stryker and PIT). An error is a non-verdict:
       # scoring it as a pass let a broken worker read as 100%.
+      # Total score counts uncovered mutants in the denominator; covered score
+      # excludes them. Both return nil when nothing in their denominator ran.
+      def self.total_score(counts)
+        score_ratio(counts, include_uncovered: true)
+      end
+
+      def self.covered_score(counts)
+        score_ratio(counts, include_uncovered: false)
+      end
+
       def self.score(counts)
+        total_score(counts)
+      end
+
+      def self.format_score(value)
+        value ? format("%.1f%%", value * 100) : "n/a"
+      end
+
+      def self.score_ratio(counts, include_uncovered:)
         detected = counts.fetch(:killed, 0) + counts.fetch(:timeout, 0)
-        denominator = detected + counts.fetch(:survived, 0) + counts.fetch(:error, 0)
-        return 1.0 if denominator.zero?
+        uncovered = include_uncovered ? counts.fetch(:uncovered, 0) : 0
+        denominator = detected + counts.fetch(:survived, 0) + uncovered + counts.fetch(:error, 0)
+        return nil if denominator.zero?
 
         detected.to_f / denominator
       end
+      private_class_method :score_ratio
 
-      # "71.3% (412 of 764 mutants)": the score over the finished mutants,
+      # "71.3% (412 of 764 mutants)": the total score over the finished mutants,
       # and how many finished out of the plan (unknown if planning never ended).
       def self.partial_score(results, planned)
-        score = results.empty? ? "n/a" : format("%.1f%%", score(counts(results)) * 100)
-        "#{score} (#{results.size}#{" of #{planned}" if planned} mutants)"
+        label = format_score(total_score(counts(results)))
+        "#{label} (#{results.size}#{" of #{planned}" if planned} mutants)"
       end
 
       def self.in_flight_label(entry)
@@ -71,8 +93,6 @@ module ActiveMutator
       end
 
       private
-
-      def score(counts) = self.class.score(counts)
 
       # Never labeled "Mutation score:", so nothing scraping the log can take
       # a partial run for a finished one.

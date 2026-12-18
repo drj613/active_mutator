@@ -187,7 +187,7 @@ New fields may be added under `v: 1`. Renaming or removing a field bumps
 | `in_flight` | `[{seq, pid, subject, file, line, description}]`, the mutants killed mid-run; empty outside the `mutating`, `escalating`, and `auditing` phases |
 | `planned` | how many mutants the run planned, or `null` if it stopped before planning finished |
 | `counts` | finished mutants by status, the same keys as the reporter's counts |
-| `score` | the score over finished mutants only (0 to 1), or `null` if none finished |
+| `score` | total mutation score over finished mutants only (0 to 1), or `null` if none are in the total denominator |
 
 The phase that was running gets no `phase_end`.
 

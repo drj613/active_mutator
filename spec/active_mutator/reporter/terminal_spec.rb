@@ -31,7 +31,7 @@ RSpec.describe ActiveMutator::Reporter::Terminal do
     reporter.summary(results, invalid_count: 2)
     text = out.string
     expect(text).to include("killed: 2", "timeout: 1", "survived: 1", "invalid (discarded): 2")
-    expect(text).to include("Mutation score: 75.0%") # (2+1)/(2+1+1)
+    expect(text).to include("Mutation score: 75.0% (covered: 75.0%)") # (2+1)/(2+1+1)
     expect(text).to include("Calculator#discount", "lib/calculator.rb:11")
     expect(text).to include("replace `<` with `<=`")
     expect(text).to include("- <", "+ <=")
@@ -82,9 +82,25 @@ RSpec.describe ActiveMutator::Reporter::Terminal do
     )
   end
 
-  it "prints the score when empty_plan is false, including for zero results" do
+  it "prints n/a scores when empty_plan is false and no scoreable mutants ran" do
     reporter.summary([], invalid_count: 0, empty_plan: false)
-    expect(out.string).to include("Mutation score: 100.0%")
+    expect(out.string).to include("Mutation score: n/a (covered: n/a)")
+  end
+
+  it "reports both total and covered scores (total first) and n/a covered when only uncovered ran" do
+    real_case = Array.new(34) { result(:killed) } + [result(:survived)] + Array.new(4) { result(:uncovered) }
+    reporter.summary(real_case, invalid_count: 0)
+    expect(out.string).to include("Mutation score: 87.2% (covered: 97.1%)")
+
+    out.truncate(0)
+    out.rewind
+    reporter.summary(Array.new(10) { result(:killed) }, invalid_count: 0)
+    expect(out.string).to include("Mutation score: 100.0% (covered: 100.0%)")
+
+    out.truncate(0)
+    out.rewind
+    reporter.summary(Array.new(5) { result(:uncovered) }, invalid_count: 0)
+    expect(out.string).to include("Mutation score: 0.0% (covered: n/a)")
   end
 
   it "prints the survivor header and entries with blank-line separators" do
@@ -95,19 +111,31 @@ RSpec.describe ActiveMutator::Reporter::Terminal do
     expect(text).not_to include("active_mutator")
   end
 
-  it "counts errors as not detected and timeouts as detected in the score" do
+  it "keeps score_ratio private on the class" do
+    expect(described_class).not_to respond_to(:score_ratio)
+  end
+
+  it "counts errors as not detected and timeouts as detected in both scores, and uncovered only in total" do
     expect(described_class.score({ killed: 0, error: 7 })).to eq(0.0)
     expect(described_class.score({ killed: 0, timeout: 7 })).to eq(1.0)
     expect(described_class.score({ killed: 3, error: 1 })).to eq(0.75)
     expect(described_class.score({ killed: 3, timeout: 1 })).to eq(1.0)
     expect(described_class.score({ timeout: 3, survived: 1 })).to eq(0.75)
+    expect(described_class.total_score({ survived: 1 })).to eq(0.0)
+    expect(described_class.total_score({ killed: 1 })).to eq(1.0)
+    expect(described_class.total_score({ killed: 1, uncovered: 1 })).to eq(0.5)
+    expect(described_class.covered_score({ killed: 1, uncovered: 1 })).to eq(1.0)
+    expect(described_class.total_score({ killed: 34, survived: 1, uncovered: 4 })).to be_within(0.0001).of(34.0 / 39)
+    expect(described_class.covered_score({ killed: 34, survived: 1, uncovered: 4 })).to be_within(0.0001).of(34.0 / 35)
+    expect(described_class.total_score({ uncovered: 5 })).to eq(0.0)
+    expect(described_class.covered_score({ uncovered: 5 })).to be_nil
   end
 
   it "lists timed-out mutants with elapsed time and budget" do
     timed_out = result_with(:timeout, "timed out after 12.3s (budget 12.0s)")
     reporter.summary([timed_out], invalid_count: 0)
     text = out.string
-    expect(text).to include("Mutation score: 100.0%")
+    expect(text).to include("Mutation score: 100.0% (covered: 100.0%)")
     expect(text).to include("\n\nTimed-out mutants (counted as detected):\n")
     expect(text).to include("timed out after 12.3s (budget 12.0s)")
   end
@@ -116,7 +144,7 @@ RSpec.describe ActiveMutator::Reporter::Terminal do
     errored = result_with(:error, "worker exited without reporting; stderr tail:\n[BUG] Segmentation fault")
     reporter.summary([errored], invalid_count: 0)
     text = out.string
-    expect(text).to include("Mutation score: 0.0%")
+    expect(text).to include("Mutation score: 0.0% (covered: 0.0%)")
     expect(text).to include("\n\nErrored mutants (not detected):\n")
     expect(text).to include("\n\n  Calculator#discount (lib/calculator.rb:11)\n")
     expect(text).to include("[BUG] Segmentation fault")
@@ -127,8 +155,10 @@ RSpec.describe ActiveMutator::Reporter::Terminal do
     expect(out.string).not_to include("Surviving mutants", "Errored mutants", "Timed-out mutants")
   end
 
-  it "scores an empty run as 1.0" do
-    expect(described_class.score({})).to eq(1.0)
+  it "scores an empty run as nil rather than 100%" do
+    expect(described_class.score({})).to be_nil
+    expect(described_class.total_score({})).to be_nil
+    expect(described_class.covered_score({})).to be_nil
   end
 
   it "prints per-operator equivalent rates when survivors exist" do
@@ -145,7 +175,7 @@ RSpec.describe ActiveMutator::Reporter::Terminal do
 
   it "reports 100.0% when nothing survives" do
     reporter.summary([result(:killed)], invalid_count: 0)
-    expect(out.string).to include("Mutation score: 100.0%")
+    expect(out.string).to include("Mutation score: 100.0% (covered: 100.0%)")
   end
 
   def result_with(status, details)
@@ -167,10 +197,10 @@ RSpec.describe ActiveMutator::Reporter::Terminal do
     expect(out.string).not_to include("    (")
   end
 
-  it "excludes skipped from the mutation score" do
-    results = [result(:killed), result_with(:skipped, "x")]
+  it "excludes skipped and accepted from both total and covered scores" do
+    results = [result(:killed), result_with(:skipped, "x"), result(:accepted)]
     reporter.summary(results, invalid_count: 0)
-    expect(out.string).to include("Mutation score: 100.0%")
+    expect(out.string).to include("Mutation score: 100.0% (covered: 100.0%)")
   end
 
   it "shows the escalation annotation on survivors" do
