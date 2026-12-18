@@ -241,6 +241,48 @@ RSpec.describe ActiveMutator::ConfigFile do
     expect { described_class.load(root) }.to raise_error(ActiveMutator::Error, ".active_mutator.yml: events_file must be a string")
   end
 
+  it "accepts valid skip rules and ignore config, rejecting invalid types or unknown entries" do
+    write_config(<<~YAML)
+      skip:
+        - logging
+        - memo_guard
+        - visibility
+        - empty_guard
+        - message_string
+      ignore:
+        operators: [literal]
+        subjects: ["*Helper#*_label"]
+    YAML
+    expect(described_class.load(root)).to eq(
+      skip: %w[logging memo_guard visibility empty_guard message_string],
+      ignore: { operators: ["literal"], subjects: ["*Helper#*_label"] }
+    )
+
+    write_config("ignore:\n  operators: [literal]\n")
+    expect(described_class.load(root)).to eq(ignore: { operators: ["literal"], subjects: [] })
+
+    write_config("skip: logging\n")
+    expect { described_class.load(root) }.to raise_error(ActiveMutator::Error, /skip must be a list of strings/)
+
+    write_config("skip:\n  - bogus\n")
+    expect { described_class.load(root) }
+      .to raise_error(ActiveMutator::Error, /unknown skip rule: bogus \(known: logging, memo_guard, visibility, empty_guard, message_string\)/)
+
+    write_config("ignore: [literal]\n")
+    expect { described_class.load(root) }.to raise_error(ActiveMutator::Error, /ignore must be a mapping/)
+
+    write_config("ignore:\n  files: [a]\n")
+    expect { described_class.load(root) }.to raise_error(ActiveMutator::Error, /unknown ignore key: files/)
+
+    write_config("ignore:\n  operators: literal\n")
+    expect { described_class.load(root) }
+      .to raise_error(ActiveMutator::Error, /ignore\.operators must be a list of strings/)
+
+    write_config("ignore:\n  subjects: foo\n")
+    expect { described_class.load(root) }
+      .to raise_error(ActiveMutator::Error, /ignore\.subjects must be a list of strings/)
+  end
+
   it "accepts max_mutants, max_per_file, max_per_line, and seed" do
     write_config("max_mutants: 30\nmax_per_file: 7\nmax_per_line: 1\nseed: 9\n")
     expect(described_class.load(root)).to eq(max_mutants: 30, max_per_file: 7, max_per_line: 1, seed: 9)

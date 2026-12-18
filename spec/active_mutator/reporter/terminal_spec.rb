@@ -192,6 +192,19 @@ RSpec.describe ActiveMutator::Reporter::Terminal do
     expect(out.string).to include("reload closure (12 constants) exceeds cap (10)")
   end
 
+  it "prints per-rule counts for rule-skipped mutants sorted by count desc then name" do
+    r1 = ActiveMutator::Result.new(mutation: mutation, status: :skipped, details: "logging", rule: "logging")
+    r2 = ActiveMutator::Result.new(mutation: mutation, status: :skipped, details: "memo_guard", rule: "memo_guard")
+    r3 = ActiveMutator::Result.new(mutation: mutation, status: :skipped, details: "empty_guard", rule: "empty_guard")
+    reporter.summary([r1, r1, r2, r2, r3, r3, r3], invalid_count: 0)
+    expect(out.string).to include(
+      "\n\nSkipped mutants (not counted in the score):\n" \
+      "  empty_guard: 3\n" \
+      "  logging: 2\n" \
+      "  memo_guard: 2\n"
+    )
+  end
+
   it "omits the detail annotation for survivors without details" do
     reporter.summary([result(:survived)], invalid_count: 0)
     expect(out.string).not_to include("    (")

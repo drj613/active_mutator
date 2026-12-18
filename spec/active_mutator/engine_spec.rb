@@ -22,6 +22,23 @@ RSpec.describe ActiveMutator::Engine do
     RUBY
   end
 
+  it "skips suppressed edits before splicing or re-parsing" do
+    suppression = ActiveMutator::Suppression.new(skip: ["logging"])
+    suppressed_engine = described_class.new(suppression: suppression)
+    expect(ActiveMutator::Splicer).not_to receive(:apply)
+    Dir.mktmpdir do |dir|
+      file = File.join(dir, "code.rb")
+      File.write(file, "\nclass Log\n  def run\n    Rails.logger.info('x')\n    Rails.logger.warn('y')\n  end\nend\n")
+      subj = ActiveMutator::SubjectFinder.call(file).find { |s| s.name == "Log#run" }
+      analysis = suppressed_engine.analyze(subj)
+      expect(analysis.mutations).to be_empty
+      expect(analysis.skipped.size).to be >= 2
+      expect(analysis.skipped.map { |r| r.mutation.line }).to include(4, 5)
+      expect(analysis.skipped.map(&:status).uniq).to eq([:skipped])
+      expect(analysis.skipped.map(&:rule).uniq).to eq(["logging"])
+    end
+  end
+
   it "names the failing operator when one raises during analysis" do
     boom = Class.new(ActiveMutator::Operators::Base) do
       def self.name = "BoomOp"

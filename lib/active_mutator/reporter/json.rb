@@ -89,6 +89,7 @@ module ActiveMutator
           "original" => m.original_snippet,
           "replacement" => m.edit.replacement,
           "details" => result.details,
+          "rule" => result.rule,
           "killed_by" => result.killed_by,
           "carried" => result.carried,
           "seconds" => result.seconds,

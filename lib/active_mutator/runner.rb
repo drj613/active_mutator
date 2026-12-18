@@ -194,21 +194,35 @@ module ActiveMutator
       @events.phase(:boot) { boot! }
       discovery, analyses = @events.phase(:planning) do
         found = discover
-        analyses = @config.incremental ? inputs.analyze(found.subjects) : found.subjects.map { |s| Engine.new.analyze(s) }
+        engine = Engine.new(suppression: Suppression.from_config(@config))
+        analyses = @config.incremental ? inputs.analyze(found.subjects, engine: engine) : found.subjects.map { |s| engine.analyze(s) }
         [found, analyses]
       end
       subjects = discovery.subjects
       all_mutations = analyses.flat_map(&:mutations)
+      rule_skipped = analyses.flat_map(&:skipped)
       @invalid_count = analyses.sum(&:invalid_count)
       # Before the empty-plan exit, so a scoped run that plans nothing warns too.
       audit = @config.audit_tests && full_run_for_audit?
       # Decide emptiness before the baseline: a scoped run that plans nothing
       # has no use for a coverage map, and building one spawns the whole spec
       # suite (#47).
-      if all_mutations.empty? && (@config.since || @config.subject_filter)
+      if all_mutations.empty? && rule_skipped.empty? && (@config.since || @config.subject_filter)
         return debug_plan([], []) if @config.debug_plan
 
         return empty_plan_exit(@invalid_count, discovery)
+      end
+
+      fingerprints = Fingerprint.for_mutations(all_mutations + rule_skipped.map(&:mutation), root: @config.root)
+      @planned = all_mutations.size + rule_skipped.size
+      @reporter.fingerprints = fingerprints if @reporter.respond_to?(:fingerprints=)
+
+      if all_mutations.empty? && rule_skipped.any?
+        return debug_plan([], rule_skipped) if @config.debug_plan
+
+        rule_skipped.each { |r| @reporter.on_result(r) }
+        reporting(rule_skipped) { @reporter.summary(rule_skipped, invalid_count: @invalid_count) }
+        return exit_code(rule_skipped)
       end
 
       @map = map = Baseline.new(root: @config.root, spec_paths: @config.spec_paths, events: @events, abort: @abort,
@@ -216,14 +230,12 @@ module ActiveMutator
                            .coverage_map(force: @config.force_baseline)
       @reporter.coverage_map = map if @reporter.respond_to?(:coverage_map=)
 
-      fingerprints = Fingerprint.for_mutations(all_mutations, root: @config.root)
-      @planned = all_mutations.size
-      @reporter.fingerprints = fingerprints if @reporter.respond_to?(:fingerprints=)
       ledger = AcceptedLedger.load(@config.root)
       scanned_files = prune_scope(subjects)
       warn_stale(ledger, fingerprints.values, scanned_files)
 
       items, pre_results, phase1_ids = plan_work(all_mutations, map, ledger: ledger, fingerprints: fingerprints)
+      pre_results.concat(rule_skipped)
 
       @verdicts = if @config.incremental && inputs.stable?(map)
                     VerdictStore.new(@config, map, inputs: inputs)

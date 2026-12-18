@@ -485,8 +485,16 @@ replaces the default `spec`),
 class-body mutant may reload before it is `skipped`),
 `diagnostics` (`true`/`false`, default `false`),
 `events_file` (a path), `sample_interval` (seconds, default `5`),
-`max_rss` (a size like `6G`, `6144M`, or plain MB).
+`max_rss` (a size like `6G`, `6144M`, or plain MB),
+`skip` (opt-in AST suppression rules: `logging`, `memo_guard`, `visibility`,
+`empty_guard`, `message_string`),
+`ignore` (`operators:` and `subjects:` patterns to skip before mutating).
 Unknown keys and wrong types are errors, not silent no-ops.
+
+Suppressed mutants are matched on the AST before splicing/re-parsing (costing
+nothing) and reported as `skipped` with their rule name. All `skip:` rules are
+off by default: `message_string` can hide user-visible copy bugs, and
+`empty_guard` can hide guards that exist only to skip a database query.
 
 ```yaml
 # .active_mutator.yml
@@ -499,6 +507,15 @@ spec_paths:
   - engines/billing/spec
   - spec
 fail_at: 90   # legacy suite: gate on score instead of zero-survivors
+skip:
+  - logging
+  - memo_guard
+  - visibility
+  - empty_guard
+  - message_string
+ignore:
+  operators: [literal]
+  subjects: ["*Helper#*_label"]
 ```
 
 ## Class-level mutation

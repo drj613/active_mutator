@@ -12,6 +12,8 @@ RSpec.describe ActiveMutator::CLI do
       expect(config.jobs).to be > 0
       expect(config.force_baseline).to be(false)
       expect(config.incremental).to be(false)
+      expect(config.skip).to eq([])
+      expect(config.ignore).to eq(operators: [], subjects: [])
       expect(config.root).to eq(Dir.pwd)
     end
 

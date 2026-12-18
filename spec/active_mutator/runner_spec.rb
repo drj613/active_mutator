@@ -592,7 +592,7 @@ RSpec.describe ActiveMutator::Runner do
 
       it "passes the plan's invalid count to the aborted summary" do
         runner = aborting_runner { raise ActiveMutator::Aborted, :sigint }
-        analysis = instance_double(ActiveMutator::Analysis, mutations: [], invalid_count: 4)
+        analysis = instance_double(ActiveMutator::Analysis, mutations: [], invalid_count: 4, skipped: [])
         allow(ActiveMutator::Engine).to receive(:new).and_return(instance_double(ActiveMutator::Engine, analyze: analysis))
         allow(runner).to receive(:discover).and_return(discovery([subject_]))
         allow(runner).to receive(:plan_work).and_return([[], [], {}])
@@ -1265,6 +1265,62 @@ RSpec.describe ActiveMutator::Runner do
           expect(runner.call).to eq(0)
           expect(JSON.parse(File.read(path))).to eq(preserved ? entries : {})
         end
+      end
+    end
+
+    it "passes rule-skipped results through without running baseline or scheduler when no live mutants remain" do
+      Dir.mktmpdir do |dir|
+        skipped = ActiveMutator::Result.new(mutation: mutation, status: :skipped, details: "logging", rule: "logging")
+        analysis = ActiveMutator::Analysis.new(mutations: [], invalid_count: 0, skipped: [skipped])
+        reporter = instance_double(ActiveMutator::Reporter::Terminal, on_result: nil, summary: nil)
+        runner = described_class.new(config.with(root: dir, skip: ["logging"]), reporter: reporter)
+        allow(runner).to receive(:preload!)
+        allow(runner).to receive(:preload_spec_helper!)
+        allow(runner).to receive(:discover).and_return(discovery([subject_]))
+        allow(ActiveMutator::Engine).to receive(:new)
+          .and_return(instance_double(ActiveMutator::Engine, analyze: analysis))
+        expect(ActiveMutator::Baseline).not_to receive(:new)
+        expect(ActiveMutator::Scheduler).not_to receive(:new)
+
+        expect(runner.call).to eq(0)
+        expect(reporter).to have_received(:on_result).with(skipped)
+        expect(reporter).to have_received(:summary).with([skipped], invalid_count: 0)
+
+        since_runner = described_class.new(config.with(root: dir, since: "main", skip: ["logging"]), reporter: reporter)
+        allow(since_runner).to receive(:preload!)
+        allow(since_runner).to receive(:preload_spec_helper!)
+        allow(since_runner).to receive(:discover).and_return(discovery([subject_]))
+        expect(since_runner.call).to eq(0)
+
+        debug_reporter = instance_double(ActiveMutator::Reporter::Terminal, on_result: nil, summary: nil)
+        debug_runner = described_class.new(config.with(root: dir, skip: ["logging"], debug_plan: true),
+                                           reporter: debug_reporter)
+        allow(debug_runner).to receive(:preload!)
+        allow(debug_runner).to receive(:preload_spec_helper!)
+        allow(debug_runner).to receive(:discover).and_return(discovery([subject_]))
+        out = capture_stdout { expect(debug_runner.call).to eq(0) }
+        expect(JSON.parse(out)).to eq("planned" => [], "pre_resolved" => { "skipped" => 1 })
+        expect(debug_reporter).not_to have_received(:summary)
+      end
+    end
+
+    it "includes rule-skipped results alongside live mutants without counting them against caps" do
+      Dir.mktmpdir do |dir|
+        skipped = ActiveMutator::Result.new(mutation: mutation(line: 1), status: :skipped,
+                                            details: "logging", rule: "logging")
+        live = mutation(line: 2)
+        analysis = ActiveMutator::Analysis.new(mutations: [live], invalid_count: 0, skipped: [skipped])
+        reporter = instance_double(ActiveMutator::Reporter::Terminal, on_result: nil, summary: nil)
+        runner = described_class.new(config.with(root: dir, max_mutants: 1, skip: ["logging"]), reporter: reporter)
+        stub_call_collaborators(runner, [live])
+        allow(ActiveMutator::Engine).to receive(:new)
+          .and_return(instance_double(ActiveMutator::Engine, analyze: analysis))
+        scheduler = instance_double(ActiveMutator::Scheduler, run: [])
+        allow(ActiveMutator::Scheduler).to receive(:new).and_return(scheduler)
+
+        expect(runner.call).to eq(0)
+        expect(scheduler).to have_received(:run) { |items| expect(items.map(&:mutation)).to eq([live]) }
+        expect(reporter).to have_received(:summary).with([skipped], invalid_count: 0)
       end
     end
 

@@ -28,6 +28,8 @@ module ActiveMutator
       "spec_paths" => :nonempty_string_list,
       "requires" => :string_list,
       "operators" => :string_list,
+      "skip" => :skip_rules,
+      "ignore" => :ignore_map,
       "preload_helper" => :preload_helper,
       "adaptive_timeout" => :boolean,
       "class_level" => :boolean,
@@ -114,6 +116,24 @@ module ActiveMutator
         return :none if value == false
         raise Error, "#{FILENAME}: preload_helper must be a path or false" unless value.is_a?(String)
         value
+      when :skip_rules
+        coerce(key, :string_list, value).each do |rule|
+          next if Suppression::RULES.include?(rule)
+
+          raise Error, "#{FILENAME}: unknown skip rule: #{rule} (known: #{Suppression::RULES.join(", ")})"
+        end
+      when :ignore_map
+        raise Error, "#{FILENAME}: ignore must be a mapping" unless value.is_a?(Hash)
+
+        value.each_key do |k|
+          next if %w[operators subjects].include?(k)
+
+          raise Error, "#{FILENAME}: unknown ignore key: #{k}"
+        end
+        {
+          operators: coerce("ignore.operators", :string_list, value.fetch("operators", [])),
+          subjects: coerce("ignore.subjects", :string_list, value.fetch("subjects", []))
+        }
       else
         raise Error, "unhandled validator #{validator}"
       end
