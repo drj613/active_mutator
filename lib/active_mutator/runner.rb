@@ -464,12 +464,16 @@ module ActiveMutator
     # subclassing Operators::Base self-registers, and forks inherit the
     # loaded class. `requires` can't serve — those load inside the fork's
     # setup, after mutations are already planned.
-    def load_operators
-      @config.operators.each do |f|
-        require File.expand_path(f, @config.root)
+    def self.load_operators(config)
+      config.operators.each do |f|
+        require File.expand_path(f, config.root)
       rescue LoadError, SyntaxError => e
         raise Error, "operator file not loadable: #{f}: #{e.message}"
       end
+    end
+
+    def load_operators
+      self.class.load_operators(@config)
     end
 
     # Line coverage attributes multi-line expressions to their statement anchor
@@ -717,7 +721,8 @@ module ActiveMutator
                                                           max_per_line: @config.max_per_line,
                                                           max_per_file: @config.max_per_file,
                                                           max_mutants: @config.max_mutants,
-                                                          seed: @config.seed)
+                                                          seed: @config.seed,
+                                                          last_seen: @verdicts ? @verdicts.last_seen : {})
       @planned -= cap_result.dropped_total
       @reporter.cap_report = cap_result if @reporter.respond_to?(:cap_report=)
       cap_result.mutations.map { |m| by_mutation.fetch(m) }

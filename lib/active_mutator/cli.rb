@@ -10,10 +10,43 @@ module ActiveMutator
         return 0
       end
 
+      sub, *rest = argv
+      return run_verdicts(rest) if sub == "verdicts"
+
       Runner.new(parse(argv)).call
     rescue OptionParser::ParseError, Error => e
       warn "active_mutator: #{e.message}"
       2
+    end
+
+    def self.run_verdicts(argv)
+      action, *args = argv
+      case action
+      when "merge"
+        out, *ins = args
+        count = VerdictStore.merge(out, ins)
+        puts "Merged #{count} verdict entries into #{out}"
+        0
+      when "prune"
+        older_than = nil
+        leftover = OptionParser.new do |o|
+          o.banner = "Usage: active_mutator verdicts prune [--older-than DURATION]"
+          o.on("--older-than DURATION", "Remove entries older than DURATION (e.g. 30d, 24h, 30m, 60s)") do |v|
+            parsed = VerdictStore.parse_duration(v)
+            raise OptionParser::InvalidArgument, "--older-than takes a duration like 30d, 24h, 30m, or 60s" unless parsed
+
+            older_than = parsed
+          end
+        end.parse(args)
+        raise OptionParser::InvalidArgument, "unexpected arguments: #{leftover.join(" ")}" unless leftover.empty?
+
+        stats = VerdictStore.prune(parse([]), older_than: older_than)
+        puts "Pruned #{stats[:entries_removed]} verdict entries " \
+             "(#{stats[:contexts_removed]} stale contexts removed, #{stats[:entries_kept]} kept)"
+        0
+      else
+        raise Error, "usage: active_mutator verdicts <merge|prune> [options]"
+      end
     end
 
     def self.parse(argv)

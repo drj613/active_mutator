@@ -71,7 +71,7 @@ RSpec.describe ActiveMutator::Runner, "incremental cache" do
     fixture = File.join(@root, "spec/input.txt")
     File.write(fixture, "initial setup")
     run_incremental
-    cache = File.join(@root, ".active_mutator", "verdicts.json")
+    cache = Dir.glob(File.join(@root, ".active_mutator", "verdicts", "*.json")).fetch(0)
     previous = File.read(cache)
     bus = ActiveMutator::Events.new.subscribe do |event|
       if event.type == :phase_end && event.fields[:phase] == :boot
@@ -100,7 +100,7 @@ RSpec.describe ActiveMutator::Runner, "incremental cache" do
     end
     run_incremental(events: bus)
 
-    expect(File.exist?(File.join(@root, ".active_mutator", "verdicts.json"))).to be(false)
+    expect(Dir.glob(File.join(@root, ".active_mutator", "verdicts", "*.json"))).to be_empty
     expect(run_incremental.fetch("carried")).to eq(0)
   end
   it "leaves previous verdicts intact if a reused runner skips cache reuse" do
@@ -205,5 +205,42 @@ RSpec.describe ActiveMutator::Runner, "incremental cache" do
     warm = run_incremental
     expect(warm.fetch("carried")).to eq(2)
     expect(warm.fetch("planned")).to be > 2
+  end
+
+  it "steers capped incremental runs toward unseen mutants after a setup context change" do
+    fixture = File.join(@root, "spec/input.txt")
+    File.write(fixture, "initial setup")
+    scaler = File.join(@root, "lib", "scaler.rb")
+    File.write(@source, "class Counter\n  def count(a, b)\n    a > 0 && b >= 2\n  end\nend\n")
+    File.write(scaler, "class Scaler\n  def scale(x)\n    x >= 3\n  end\nend\n")
+    id = "./spec/counter_spec.rb[1:1]"
+    allow(ActiveMutator::Baseline).to receive(:new).and_wrap_original do |original, **options|
+      original.call(**options).tap do |baseline|
+        allow(baseline).to receive(:run_rspec) do |path|
+          @baseline_runs += 1
+          File.write(path, JSON.generate("version" => 2,
+                                         "records" => { id => [[@source, 3], [scaler, 3]] },
+                                         "times" => { id => 0.1 }))
+          true
+        end
+      end
+    end
+
+    full = run_incremental(incremental: false)
+    all_ids = full.fetch("results").map { |r| r.fetch("id") }
+    expect(all_ids.size).to be_between(7, 12)
+
+    run1 = run_incremental(extra_flags: %w[--max-mutants 6])
+    ids1 = run1.fetch("results").map { |r| r.fetch("id") }
+    expect(ids1.size).to eq(6)
+    expect(run1.fetch("capped")).to eq(all_ids.size - 6)
+
+    # Setup change forces a new context hash (carried == 0)
+    File.write(fixture, "changed setup")
+    run2 = run_incremental(extra_flags: %w[--max-mutants 6])
+    ids2 = run2.fetch("results").map { |r| r.fetch("id") }
+    expect(run2.fetch("carried")).to eq(0)
+    expect(ids2.size).to eq(6)
+    expect((ids1 | ids2).sort).to eq(all_ids.sort)
   end
 end

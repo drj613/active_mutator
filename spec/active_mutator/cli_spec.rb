@@ -435,5 +435,66 @@ RSpec.describe ActiveMutator::CLI do
       end.to output(/partial baseline run failed/).to_stderr
       expect(code).to eq(2)
     end
+
+    describe "verdicts subcommands" do
+      around do |ex|
+        Dir.mktmpdir do |dir|
+          @root = File.realpath(dir)
+          Dir.chdir(@root) { ex.run }
+        end
+      end
+
+      it "merges stores via `verdicts merge OUT IN...` and prints the merged count" do
+        a = File.join(@root, "a.json")
+        b = File.join(@root, "b.json")
+        out = File.join(@root, "out.json")
+        allow(ActiveMutator::VerdictStore).to receive(:merge).with(out, [a, b]).and_return(12)
+
+        code = nil
+        expect { code = described_class.run(["verdicts", "merge", out, a, b]) }
+          .to output("Merged 12 verdict entries into #{out}\n").to_stdout
+        expect(code).to eq(0)
+      end
+
+      it "prunes stores via `verdicts prune` with --older-than and prints counts" do
+        allow(ActiveMutator::VerdictStore).to receive(:prune)
+          .and_return(entries_removed: 5, contexts_removed: 2, entries_kept: 10)
+
+        code = nil
+        expect { code = described_class.run(["verdicts", "prune", "--older-than", "30d"]) }
+          .to output("Pruned 5 verdict entries (2 stale contexts removed, 10 kept)\n").to_stdout
+        expect(code).to eq(0)
+        expect(ActiveMutator::VerdictStore).to have_received(:prune)
+          .with(an_instance_of(ActiveMutator::Config), older_than: 30 * 86_400.0)
+      end
+
+      it "documents `verdicts prune --help`" do
+        out = StringIO.new
+        orig = $stdout
+        $stdout = out
+        begin
+          expect { described_class.run(["verdicts", "prune", "--help"]) }.to raise_error(SystemExit)
+        ensure
+          $stdout = orig
+        end
+        expect(out.string).to include(
+          "Usage: active_mutator verdicts prune [--older-than DURATION]",
+          "Remove entries older than DURATION (e.g. 30d, 24h, 30m, 60s)"
+        )
+      end
+
+      it "exits 2 on invalid verdicts subcommands, durations, or unexpected arguments" do
+        {
+          ["verdicts"] => /usage: active_mutator verdicts <merge\|prune> \[options\]/,
+          ["verdicts", "bogus"] => /usage: active_mutator verdicts <merge\|prune> \[options\]/,
+          ["verdicts", "prune", "--older-than", "0d"] => /--older-than takes a duration like 30d, 24h, 30m, or 60s/,
+          ["verdicts", "prune", "extra", "more"] => /unexpected arguments: extra more/
+        }.each do |argv, pattern|
+          code = nil
+          expect { code = described_class.run(argv) }.to output(pattern).to_stderr
+          expect(code).to eq(2)
+        end
+      end
+    end
   end
 end
