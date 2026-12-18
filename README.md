@@ -264,7 +264,11 @@ survivors show inline on the PR diff. Pairs with the CI recipe:
 ## CI recipe
 
 - Per-PR: `active_mutator --since origin/main --format github` (minutes;
-  survivors annotate the PR diff)
+  survivors annotate the PR diff). `--since REF` compares against
+  `git merge-base REF HEAD` (plus uncommitted and untracked changes), so base
+  branch commits merged after the branch was cut don't pollute the diff; use
+  `fetch-depth: 0` in CI when checking out a PR branch directly instead of a
+  merge commit, or pass `--since-exact REF` for the direct two-dot diff.
 - Nightly: `active_mutator --force-baseline` (full run; also recovers the
   residual blind spot — constant-reference detection handles the common
   newly-covering-example case since 0.2). Add `--audit-tests` to also list
@@ -385,7 +389,8 @@ projects used to tell a docs-only PR from a broken `--since` range.
 |---|---|---|
 | `--jobs N` | half the cores | fork-pool width |
 | `--changed` | none | mutate uncommitted + untracked work |
-| `--since REF` | none | mutate methods changed since REF |
+| `--since REF` | none | mutate methods changed since REF (from merge base with `HEAD`) |
+| `--since-exact REF` | none | mutate methods changed directly against REF (two-dot diff) |
 | `--subject EXPR` | none | subject expression, e.g. `Foo#bar`, `Foo::Bar`, `Foo::Bar*`, `Foo#*`, `Foo.*` |
 | `--exclude PAT` | none | skip files matching glob during subject discovery (repeatable, gitignore-like) |
 | `--max-mutants N` | none | deterministic sample of the first N mutants (quick smoke run on huge scopes; accepted/uncovered mutants count against N) |

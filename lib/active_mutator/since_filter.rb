@@ -1,7 +1,7 @@
+require "open3"
+
 module ActiveMutator
   # Restricts subjects to methods overlapping lines changed since a git ref.
-  # Known v1 limit: `git diff <ref>` omits untracked files, so brand-new
-  # uncommitted files are skipped.
   class SinceFilter
     HUNK = /\A@@ [^+]*\+(\d+)(?:,(\d+))? @@/
 
@@ -72,11 +72,11 @@ module ActiveMutator
       [tokens, result.magic_comments.map { |c| [c.key, c.value] }]
     end
 
-    def initialize(ref:, root:)
-      @ref = ref
+    def initialize(ref:, root:, exact: false)
       @root = root
+      @base = exact ? ref : resolve_merge_base(ref)
       diff = IO.popen(
-        ["git", "-C", root, "diff", "--unified=0", ref, "--", "*.rb"], &:read
+        ["git", "-C", root, "diff", "--unified=0", @base, "--", "*.rb"], &:read
       )
       raise Error, "git diff #{ref} failed" unless $?.success?
 
@@ -103,7 +103,7 @@ module ActiveMutator
     # prints nothing, so it compares against an empty source and any code in
     # it counts.
     def comment_only?(path)
-      old_source = IO.popen(["git", "-C", @root, "show", "#{@ref}:#{path}"], err: File::NULL, &:read)
+      old_source = IO.popen(["git", "-C", @root, "show", "#{@base}:#{path}"], err: File::NULL, &:read)
       self.class.same_code?(old_source, File.read(File.join(@root, path)))
     end
 
@@ -120,6 +120,26 @@ module ActiveMutator
       return true if lines&.any? { |line| range.cover?(line) }
 
       @gaps.fetch(rel, []).any? { |gap| range.cover?(gap) && range.cover?(gap + 1) }
+    end
+
+    private
+
+    def resolve_merge_base(ref)
+      out, err, status = Open3.capture3("git", "-C", @root, "merge-base", ref, "HEAD")
+      return out.strip if status.success?
+
+      if status.exitstatus == 1
+        raise Error,
+              "no merge base between #{ref} and HEAD " \
+              "(shallow clone or unrelated history; use fetch-depth: 0 in CI, or pass --since-exact #{ref})"
+      end
+
+      shallow, = Open3.capture3("git", "-C", @root, "rev-parse", "--is-shallow-repository")
+      if shallow.strip == "true"
+        raise Error, "git merge-base #{ref} HEAD failed in shallow clone (use fetch-depth: 0 in CI): #{err.strip}"
+      end
+
+      raise Error, "git diff #{ref} failed: #{err.strip}"
     end
   end
 end
