@@ -6,6 +6,50 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ## [Unreleased]
 
+## [0.10.0] - 2026-12-18
+
+- Report both the total mutation score (counting `uncovered` mutants in the
+  denominator) and the covered score across terminal, JSON, and Markdown
+  reports. `--fail-at` now checks the total score; add `--fail-at-covered` to
+  gate on the covered score instead. JSON exposes `score` (total),
+  `score_total`, `score_covered`, and `score_statuses` (#62).
+- Add opt-in `skip` AST suppression rules (`logging`, `memo_guard`,
+  `visibility`, `empty_guard`, `message_string`) and `ignore` patterns
+  (`operators`, `subjects`) in `.active_mutator.yml`, plus `--skip RULE` and
+  `--no-skip` CLI overrides. Suppressed mutants are matched before splicing
+  and reported as `skipped` with their `rule` (#63).
+- Add `--max-per-file N`, `--max-per-line N`, and `--seed N` (default `0`) for
+  deterministic seeded sampling, and spread `--max-mutants N` round-robin
+  across files instead of taking the first `N` in path order. Caps apply after
+  pre-resolved mutants and `--incremental` carried verdicts are set aside so
+  capped incremental runs resume remaining mutants across runs; JSON reports
+  the dropped count in `capped` (`0` when uncapped) with per-file counts in
+  `capped_files`. Because `planned` includes carried verdicts, callers should
+  check `capped > 0` rather than comparing `planned` to `--max-mutants`.
+  Resuming a capped range requires `--incremental` (pass
+  `--force-baseline --incremental` to rebuild coverage while keeping verdict
+  reuse); timeouts and worker errors are not cached and count against the cap.
+  Aborted `--incremental` runs (`SIGTERM`, `SIGINT`, `--max-rss`) save
+  finalized verdicts completed before the abort (`prune: false`, excluding
+  un-escalated class-body survivors before Phase 2 finishes). After a setup
+  change (`Gemfile.lock`, `db/schema.rb`, etc.) starts a new context file,
+  prior `.active_mutator/verdicts/*.json` stores steer capped runs toward
+  mutants with no stored verdict (and then oldest `updated_at`) first
+  (#64, #74).
+- Store `--incremental` verdicts per context hash under
+  `.active_mutator/verdicts/<context>.json` (schema v3), and add
+  `active_mutator verdicts merge` and `active_mutator verdicts prune
+  [--older-than DURATION]` for parallel CI matrix jobs (#65).
+- Add `--format markdown` (and `--markdown-per-file N`, default `7`) for
+  upsertable GitHub PR comments with summary metrics, fenced `-`/`+` diffs,
+  `<details>` folding, and a copy-paste `--accept-survivors` command. JSON
+  results also add stable `id`, `operator`, and root-relative `path` fields
+  (#66).
+- `--since REF` now diffs from the merge base (`REF...HEAD`) so changes on
+  `REF` after the branch point are not mutated; add `--since-exact REF` for
+  the previous two-dot diff (`REF..HEAD`) and warn with fetch instructions on
+  shallow clones when the merge base is missing (#67).
+
 ## [0.9.1] - 2026-12-11
 
 - Partial baseline refreshes no longer re-run examples from deleted or
