@@ -10,8 +10,12 @@ module ActiveMutator
         "excluded" => %w[accepted skipped].freeze
       }.freeze
 
-      def initialize(out: $stdout)
+      attr_writer :fingerprints
+
+      def initialize(root: nil, out: $stdout, fingerprints: nil)
+        @root = root
         @out = out
+        @fingerprints = fingerprints
       end
 
       def on_result(result); end
@@ -25,6 +29,7 @@ module ActiveMutator
         counts = Terminal.counts(results)
         total = Terminal.total_score(counts)
         covered = Terminal.covered_score(counts)
+        fps = @fingerprints || Fingerprint.for_mutations(results.map(&:mutation), root: @root)
         @out.puts JSON.pretty_generate(
           "complete" => aborted.nil?,
           "score" => total,
@@ -35,7 +40,7 @@ module ActiveMutator
           "carried" => results.count(&:carried),
           "invalid" => invalid_count,
           "operators" => OperatorStats.call(results),
-          "results" => results.map { |r| serialize(r) },
+          "results" => results.map { |r| serialize(r, fps) },
           "in_flight" => aborted ? aborted[:in_flight] : [],
           "planned" => aborted ? aborted[:planned] : results.size,
           "exit_reason" => exit_reason(counts, empty_plan, aborted, test_audit),
@@ -67,13 +72,16 @@ module ActiveMutator
         }
       end
 
-      def serialize(result)
+      def serialize(result, fps)
         m = result.mutation
         {
+          "id" => fps.fetch(m).id,
+          "operator" => m.edit.operator,
           "subject" => m.subject.name,
           "status" => result.status.to_s,
           "description" => m.description,
           "file" => m.subject.file,
+          "path" => relative_path(m.subject.file),
           "line" => m.line,
           "original" => m.original_snippet,
           "replacement" => m.edit.replacement,
@@ -83,6 +91,12 @@ module ActiveMutator
           "seconds" => result.seconds,
           "peak_rss_kb" => result.peak_rss_kb
         }
+      end
+
+      def relative_path(file)
+        return file unless @root
+
+        file.delete_prefix("#{@root.chomp("/")}/")
       end
     end
   end

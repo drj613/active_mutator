@@ -34,7 +34,7 @@ module ActiveMutator
         max_mutants: nil, debug_plan: false, fail_at: nil, fail_at_covered: nil, adaptive_timeout: true,
         operators: [], class_level: true, class_level_closure_cap: 10, allow_empty: false,
         diagnostics: false, events_file: nil, sample_interval: 5.0, max_rss: nil, audit_tests: false,
-        fail_on_no_kills: false
+        fail_on_no_kills: false, markdown_per_file: 7
       }
       options.merge!(ConfigFile.load(Dir.pwd))
       paths = OptionParser.new do |o|
@@ -54,6 +54,11 @@ module ActiveMutator
         o.on("--subject NAME", "Mutate matching subjects: Foo::Bar#baz, Foo::Bar, Foo::Bar*, Foo::Bar#*") { |v| options[:subject_filter] = v }
         o.on("--jobs N", Integer, "Concurrent workers (default: half the CPU count)") { |v| options[:jobs] = v }
         o.on("--format FMT", ConfigFile::FORMATS, "Output format") { |v| options[:format] = v.tr("-", "_").to_sym }
+        o.on("--markdown-per-file N", Integer,
+             "Max survivors/uncovered per file shown inline in markdown output (default: 7)") do |v|
+          raise OptionParser::InvalidArgument, "--markdown-per-file must be >= 1" unless v >= 1
+          options[:markdown_per_file] = v
+        end
         o.on("--require FILE", "File to require before mutating (repeatable; adds to config-file requires)") { |v| options[:requires] << v }
         o.on("--operator FILE", "Ruby file defining a custom operator, loaded before analysis (repeatable)") { |v| options[:operators] << v }
         o.on("--[no-]class-level", "Mutate class-level code: macros, constants, DSL lambdas (default: on)") { |v| options[:class_level] = v }

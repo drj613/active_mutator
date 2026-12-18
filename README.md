@@ -265,6 +265,11 @@ survivors show inline on the PR diff. Pairs with the CI recipe:
 
     bundle exec active_mutator --since origin/main --format github
 
+`--format markdown` writes a PR-comment-ready summary with total and covered
+scores, counts, survivors and uncovered mutants grouped by repo-relative file
+with `-` / `+` diffs, hidden `<!-- active_mutator:<id> -->` state markers, and
+a `<details>` fold after `--markdown-per-file` entries (default `7`).
+
 ## CI recipe
 
 - Per-PR: `active_mutator --since origin/main --format github` (minutes;
@@ -400,7 +405,8 @@ projects used to tell a docs-only PR from a broken `--since` range.
 | `--max-mutants N` | none | deterministic sample of the first N mutants (quick smoke run on huge scopes; accepted/uncovered mutants count against N) |
 | `--debug-plan` | off | print planned mutants as JSON and exit without running |
 | `--allow-empty` | off | forgive an empty `--since`/`--subject` plan, but only when the `--since` diff changed no code in a candidate source file (default: warn and exit 1) |
-| `--format terminal\|json\|stryker-json\|github` | terminal | report format |
+| `--format terminal\|json\|stryker-json\|github\|markdown` | terminal | report format |
+| `--markdown-per-file N` | `7` | max survivors/uncovered shown inline per file in `--format markdown` before folding into `<details>` |
 | `--accept-survivors` | off | record survivors to the acceptance ledger |
 | `--incremental` | off | carry verified verdicts for unchanged mutants |
 | `--force-baseline` | off | ignore cached coverage map |
@@ -447,7 +453,7 @@ SimpleCov.start "rails" unless ENV["ACTIVE_MUTATOR"]
 Put team-wide settings in `.active_mutator.yml` at the project root; CLI
 flags override file values (`--require` and `--exclude` add to the file's
 lists; the first `--serial-pattern` replaces them). Recognized keys:
-`jobs`, `format`, `timeout_factor`, `timeout_floor`,
+`jobs`, `format`, `markdown_per_file` (integer, default `7`), `timeout_factor`, `timeout_floor`,
 `browser_boot_seconds`, `fail_at`, `fail_at_covered`, `exclude`, `serial_patterns`,
 `spec_paths` (where spec files live, relative to the project root;
 replaces the default `spec`),

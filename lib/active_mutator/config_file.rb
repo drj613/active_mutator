@@ -8,11 +8,12 @@ module ActiveMutator
   class ConfigFile
     FILENAME = ".active_mutator.yml"
 
-    FORMATS = %w[terminal json stryker-json github].freeze
+    FORMATS = %w[terminal json stryker-json github markdown].freeze
 
     KEYS = {
       "jobs" => :integer,
       "format" => :format,
+      "markdown_per_file" => :positive_integer,
       "timeout_factor" => :number,
       "timeout_floor" => :number,
       "browser_boot_seconds" => :number,
