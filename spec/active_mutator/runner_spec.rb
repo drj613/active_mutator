@@ -931,10 +931,24 @@ RSpec.describe ActiveMutator::Runner do
 
         filter = instance_double(ActiveMutator::SinceFilter, changed_files: [])
         expect(ActiveMutator::SinceFilter).to receive(:new)
-          .with(ref: "main", root: dir).and_return(filter)
+          .with(ref: "main", root: dir, exact: false).and_return(filter)
         allow(filter).to receive(:cover?) { |s| s.name == "Keep#a" }
 
         runner = described_class.new(config.with(root: dir, since: "main"))
+        expect(runner.send(:discover).subjects.map(&:name)).to eq(["Keep#a"])
+      end
+    end
+
+    it "passes exact: true to SinceFilter when since_exact is set" do
+      Dir.mktmpdir do |dir|
+        FileUtils.mkdir_p(File.join(dir, "lib"))
+        File.write(File.join(dir, "lib", "keep.rb"), "class Keep; def a; 1; end; end")
+
+        filter = instance_double(ActiveMutator::SinceFilter, changed_files: [], cover?: true)
+        expect(ActiveMutator::SinceFilter).to receive(:new)
+          .with(ref: "main", root: dir, exact: true).and_return(filter)
+
+        runner = described_class.new(config.with(root: dir, since: "main", since_exact: true))
         expect(runner.send(:discover).subjects.map(&:name)).to eq(["Keep#a"])
       end
     end
@@ -1220,6 +1234,14 @@ RSpec.describe ActiveMutator::Runner do
             .and_return(instance_double(ActiveMutator::Engine, analyze: analysis))
           capture_stderr { runner.call }
           expect(reporter).to have_received(:summary).with([], invalid_count: 3, empty_plan: true)
+        end
+      end
+
+      it "names --since-exact when since_exact produced an empty plan" do
+        Dir.mktmpdir do |dir|
+          result, stderr, = run_empty(config.with(root: dir, since: "main", since_exact: true))
+          expect(result).to eq(1)
+          expect(stderr).to include("no mutants planned (--since-exact main matched no mutable code)")
         end
       end
 

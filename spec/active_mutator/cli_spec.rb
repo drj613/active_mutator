@@ -6,6 +6,7 @@ RSpec.describe ActiveMutator::CLI do
       config = described_class.parse([])
       expect(config.paths).to eq([])
       expect(config.since).to be_nil
+      expect(config.since_exact).to be(false)
       expect(config.subject_filter).to be_nil
       expect(config.format).to eq(:terminal)
       expect(config.jobs).to be > 0
@@ -89,7 +90,8 @@ RSpec.describe ActiveMutator::CLI do
       help = out.string
       expect(help).to include("Usage: active_mutator [paths] [options]")
       [
-        "Mutate only methods changed since git REF",
+        "Mutate only methods changed since git REF (from merge base)",
+        "Mutate only methods changed against REF directly (two-dot diff)",
         "Mutate uncommitted work (alias for --since HEAD, plus untracked files)",
         "Mutate matching subjects: Foo::Bar#baz, Foo::Bar, Foo::Bar*, Foo::Bar#*",
         "Concurrent workers (default: half the CPU count)",
@@ -179,6 +181,16 @@ RSpec.describe ActiveMutator::CLI do
 
     it "aliases --changed to --since HEAD" do
       expect(described_class.parse(%w[--changed]).since).to eq("HEAD")
+    end
+
+    it "parses --since-exact and clears since_exact when --since or --changed follows" do
+      exact = described_class.parse(%w[--since-exact origin/main])
+      expect(exact.since).to eq("origin/main")
+      expect(exact.since_exact).to be(true)
+
+      expect(described_class.parse(%w[--since-exact origin/main --since main]).since_exact).to be(false)
+      changed = described_class.parse(%w[--since-exact origin/main --changed])
+      expect([changed.since, changed.since_exact]).to eq(["HEAD", false])
     end
 
     it "collects repeatable --exclude patterns" do

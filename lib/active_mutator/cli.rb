@@ -22,7 +22,7 @@ module ActiveMutator
         # and system-spec workers boot a browser + app server. Full-core
         # oversubscription starves workers of CPU and turns slow-but-honest
         # kills into false timeouts (observed on a real Rails monolith).
-        since: nil, subject_filter: nil, jobs: [Etc.nprocessors / 2, 1].max,
+        since: nil, since_exact: false, subject_filter: nil, jobs: [Etc.nprocessors / 2, 1].max,
         format: :terminal,
         # Budgets derive from baseline times measured warm and unloaded; the
         # factor must absorb parallel-load slowdown, and the floor the fork's
@@ -39,8 +39,18 @@ module ActiveMutator
       options.merge!(ConfigFile.load(Dir.pwd))
       paths = OptionParser.new do |o|
         o.banner = "Usage: active_mutator [paths] [options]"
-        o.on("--since REF", "Mutate only methods changed since git REF") { |v| options[:since] = v }
-        o.on("--changed", "Mutate uncommitted work (alias for --since HEAD, plus untracked files)") { options[:since] = "HEAD" }
+        o.on("--since REF", "Mutate only methods changed since git REF (from merge base)") do |v|
+          options[:since] = v
+          options[:since_exact] = false
+        end
+        o.on("--since-exact REF", "Mutate only methods changed against REF directly (two-dot diff)") do |v|
+          options[:since] = v
+          options[:since_exact] = true
+        end
+        o.on("--changed", "Mutate uncommitted work (alias for --since HEAD, plus untracked files)") do
+          options[:since] = "HEAD"
+          options[:since_exact] = false
+        end
         o.on("--subject NAME", "Mutate matching subjects: Foo::Bar#baz, Foo::Bar, Foo::Bar*, Foo::Bar#*") { |v| options[:subject_filter] = v }
         o.on("--jobs N", Integer, "Concurrent workers (default: half the CPU count)") { |v| options[:jobs] = v }
         o.on("--format FMT", ConfigFile::FORMATS, "Output format") { |v| options[:format] = v.tr("-", "_").to_sym }

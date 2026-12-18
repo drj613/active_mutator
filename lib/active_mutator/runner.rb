@@ -323,7 +323,10 @@ module ActiveMutator
     def empty_plan_exit(invalid_count, discovery)
       reporting { @reporter.summary([], invalid_count: invalid_count, empty_plan: true) }
       causes = []
-      causes << "--since #{@config.since} matched no mutable code" if @config.since
+      if @config.since
+        flag = @config.since_exact ? "--since-exact" : "--since"
+        causes << "#{flag} #{@config.since} matched no mutable code"
+      end
       causes << "--subject #{@config.subject_filter} matched no subjects" if @config.subject_filter
       causes << "--no-class-level excludes class-body code" unless @config.class_level
       warn "active_mutator: no mutants planned (#{causes.join("; ")})"
@@ -541,7 +544,7 @@ module ActiveMutator
       subjects = files.flat_map { |file| SubjectFinder.call(file) }
       since_candidates = []
       if @config.since
-        filter = SinceFilter.new(ref: @config.since, root: @config.root)
+        filter = SinceFilter.new(ref: @config.since, root: @config.root, exact: @config.since_exact)
         subjects = subjects.select { |s| filter.cover?(s) }
         since_candidates = filter.changed_files & scanned_files
       end

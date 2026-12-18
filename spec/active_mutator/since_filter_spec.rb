@@ -223,16 +223,112 @@ RSpec.describe ActiveMutator::SinceFilter do
       end
     end
 
-    it "raises Error when the ref does not resolve" do
-      Dir.mktmpdir do |root|
-        File.write(File.join(root, "a.rb"), "1\n")
-        git(root, "init", "-q")
-        git(root, "add", "-A")
-        git(root, "commit", "-qm", "base")
-        expect { described_class.new(ref: "no-such-ref", root: root) }
-          .to raise_error(ActiveMutator::Error, /git diff no-such-ref failed/)
+      it "keeps merge-base resolution private" do
+        Dir.mktmpdir do |root|
+          File.write(File.join(root, "a.rb"), "1\n")
+          git(root, "init", "-q")
+          git(root, "add", "-A")
+          git(root, "commit", "-qm", "base")
+          expect(described_class.new(ref: "HEAD", root: root)).not_to respond_to(:resolve_merge_base)
+        end
       end
-    end
+
+      it "diffs from the merge base rather than the ref tip when the base branch moved" do
+        Dir.mktmpdir do |root|
+          FileUtils.mkdir_p(File.join(root, "lib"))
+          File.write(File.join(root, "lib", "foo.rb"), "class Foo\n  def foo = 1\nend\n")
+          File.write(File.join(root, "lib", "bar.rb"), "class Bar\n  def bar = 1\nend\n")
+          git(root, "init", "-q", "-b", "main")
+          git(root, "add", "-A")
+          git(root, "commit", "-qm", "A")
+
+          git(root, "checkout", "-qb", "feature")
+          File.write(File.join(root, "lib", "bar.rb"), "class Bar\n  def bar = 2\nend\n")
+          git(root, "add", "-A")
+          git(root, "commit", "-qm", "C")
+
+          git(root, "checkout", "-q", "main")
+          File.write(File.join(root, "lib", "foo.rb"), "class Foo\n  def foo = 2\nend\n")
+          git(root, "add", "-A")
+          git(root, "commit", "-qm", "B")
+
+          git(root, "checkout", "-q", "feature")
+          File.write(File.join(root, "lib", "untracked.rb"), "class Untracked; end\n")
+
+          filter = described_class.new(ref: "main", root: root)
+          expect(filter.changed_files).to contain_exactly("lib/bar.rb", "lib/untracked.rb")
+
+          exact = described_class.new(ref: "main", root: root, exact: true)
+          expect(exact.changed_files).to contain_exactly("lib/foo.rb", "lib/bar.rb", "lib/untracked.rb")
+        end
+      end
+
+      it "checks comment_only? against the merge base rather than the ref tip" do
+        Dir.mktmpdir do |root|
+          FileUtils.mkdir_p(File.join(root, "lib"))
+          File.write(File.join(root, "lib", "foo.rb"), "class Foo\n  def foo = 1\nend\n")
+          git(root, "init", "-q", "-b", "main")
+          git(root, "add", "-A")
+          git(root, "commit", "-qm", "A")
+
+          git(root, "checkout", "-qb", "feature")
+          File.write(File.join(root, "lib", "foo.rb"), "class Foo\n  # branch comment\n  def foo = 1\nend\n")
+          git(root, "add", "-A")
+          git(root, "commit", "-qm", "C")
+
+          git(root, "checkout", "-q", "main")
+          File.write(File.join(root, "lib", "foo.rb"), "class Foo\n  def foo = 2\nend\n")
+          git(root, "add", "-A")
+          git(root, "commit", "-qm", "B")
+
+          git(root, "checkout", "-q", "feature")
+          filter = described_class.new(ref: "main", root: root)
+          expect(filter.changed_files).to eq(["lib/foo.rb"])
+          expect(filter.comment_only?("lib/foo.rb")).to be(true)
+        end
+      end
+
+      it "raises with fetch-depth guidance when there is no merge base (unrelated history or shallow clone)" do
+        Dir.mktmpdir do |dir|
+          origin = File.join(dir, "origin")
+          shallow = File.join(dir, "shallow")
+          FileUtils.mkdir_p(origin)
+          File.write(File.join(origin, "a.rb"), "1\n")
+          git(origin, "init", "-q", "-b", "main")
+          git(origin, "add", "-A")
+          git(origin, "commit", "-qm", "c1")
+          File.write(File.join(origin, "a.rb"), "2\n")
+          git(origin, "add", "-A")
+          git(origin, "commit", "-qm", "c2")
+
+          # Unrelated orphan history -> merge-base exits 1
+          git(origin, "checkout", "--orphan", "orphan")
+          File.write(File.join(origin, "b.rb"), "3\n")
+          git(origin, "add", "-A")
+          git(origin, "commit", "-qm", "orphan")
+          expect { described_class.new(ref: "main", root: origin) }
+            .to raise_error(ActiveMutator::Error, /no merge base between main and HEAD.*fetch-depth: 0/)
+
+          # Shallow clone missing main ref -> merge-base exits 128 on shallow clone
+          system("git", "clone", "--depth", "1", "--branch", "orphan", "file://#{origin}", shallow,
+                 out: File::NULL, err: File::NULL) or raise "clone failed"
+          expect { described_class.new(ref: "origin/main", root: shallow) }
+            .to raise_error(ActiveMutator::Error, /shallow clone.*fetch-depth: 0/)
+        end
+      end
+
+      it "raises Error when the ref does not resolve, both with and without exact" do
+        Dir.mktmpdir do |root|
+          File.write(File.join(root, "a.rb"), "1\n")
+          git(root, "init", "-q")
+          git(root, "add", "-A")
+          git(root, "commit", "-qm", "base")
+          expect { described_class.new(ref: "no-such-ref", root: root) }
+            .to raise_error(ActiveMutator::Error, /git diff no-such-ref failed/)
+          expect { described_class.new(ref: "no-such-ref", root: root, exact: true) }
+            .to raise_error(ActiveMutator::Error, /git diff no-such-ref failed/)
+        end
+      end
 
     it "is empty when nothing changed" do
       Dir.mktmpdir do |root|
