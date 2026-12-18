@@ -18,11 +18,11 @@ module ActiveMutator
       fingerprint(@manifest, status_file)
     end
 
-    def analyze(subjects)
+    def analyze(subjects, engine: Engine.new)
       subjects.group_by(&:file).flat_map do |file, members|
         source = File.read(file)
         @source_digests[file] = Digest::SHA256.hexdigest(source)
-        members.map { |subject| Engine.new.analyze(subject, source: source) }
+        members.map { |subject| engine.analyze(subject, source: source) }
       end
     end
 

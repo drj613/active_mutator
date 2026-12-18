@@ -144,7 +144,11 @@ module ActiveMutator
 
       def print_skipped(skipped)
         @out.puts "", "Skipped mutants (not counted in the score):"
-        skipped.each do |result|
+        by_rule, other = skipped.partition(&:rule)
+        by_rule.group_by(&:rule)
+               .sort_by { |rule, group| [-group.size, rule] }
+               .each { |rule, group| @out.puts "  #{rule}: #{group.size}" }
+        other.each do |result|
           m = result.mutation
           @out.puts "  #{m.subject.name} (#{m.subject.file}:#{m.line}): #{result.details}"
         end

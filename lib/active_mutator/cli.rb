@@ -34,7 +34,8 @@ module ActiveMutator
         max_mutants: nil, max_per_file: nil, max_per_line: nil, seed: 0, debug_plan: false, fail_at: nil, fail_at_covered: nil, adaptive_timeout: true,
         operators: [], class_level: true, class_level_closure_cap: 10, allow_empty: false,
         diagnostics: false, events_file: nil, sample_interval: 5.0, max_rss: nil, audit_tests: false,
-        fail_on_no_kills: false, markdown_per_file: 7
+        fail_on_no_kills: false, markdown_per_file: 7, skip: [],
+        ignore: { operators: [], subjects: [] }
       }
       options.merge!(ConfigFile.load(Dir.pwd))
       paths = OptionParser.new do |o|

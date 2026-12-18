@@ -53,9 +53,17 @@ RSpec.describe ActiveMutator::Reporter::Json do
       "original" => "<",
       "replacement" => "<=",
       "details" => nil,
+      "rule" => nil,
       "killed_by" => []
     )
     expect(data["exit_reason"]).to eq("unaccepted_survivors")
+  end
+
+  it "includes rule on skipped mutant entries in JSON" do
+    res = result_with(:skipped, "logging").with(rule: "logging")
+    reporter.summary([res], invalid_count: 0)
+    entry = JSON.parse(out.string).fetch("results").first
+    expect(entry).to include("status" => "skipped", "rule" => "logging")
   end
 
   it "uses precomputed fingerprints when injected and falls back to file when root is nil" do

@@ -93,6 +93,12 @@ RSpec.describe ActiveMutator::RunInputs do
     make_input("spec/other_spec.rb", "# second spec")
     paths = %w[lib/counter.rb lib/other.rb].map { |file| File.expand_path(file) }
     inputs = described_class.new(ActiveMutator::CLI.parse([]))
+    custom_engine = instance_double(ActiveMutator::Engine)
+    expect(custom_engine).to receive(:analyze).with(anything, source: kind_of(String)).twice
+                                              .and_return(ActiveMutator::Analysis.new(mutations: [], invalid_count: 0))
+    inputs.analyze(paths.flat_map { |file| ActiveMutator::SubjectFinder.call(file) }, engine: custom_engine)
+
+    inputs = described_class.new(ActiveMutator::CLI.parse([]))
     inputs.analyze(paths.flat_map { |file| ActiveMutator::SubjectFinder.call(file) })
     digests = %w[spec/counter_spec.rb spec/other_spec.rb].to_h do |file|
       [file, Digest::SHA256.file(file).hexdigest]

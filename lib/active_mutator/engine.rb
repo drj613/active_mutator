@@ -1,7 +1,8 @@
 module ActiveMutator
   class Engine
-    def initialize(operators: Operators::Base.all)
+    def initialize(operators: Operators::Base.all, suppression: Suppression.new)
       @operators = operators
+      @suppression = suppression
     end
 
     def analyze(subject, source: File.read(subject.file))
@@ -13,13 +14,9 @@ module ActiveMutator
       def_node = find_node(result.value, subject.byte_range.begin, Prism::DefNode)
       raise Error, "subject not found: #{subject.name}" unless def_node
 
-      invalid = 0
-      mutations = collect_edits(def_node).filter_map do |edit|
-        mutation, valid = build_mutation(subject, source, edit)
-        invalid += 1 unless valid
-        mutation
+      partition_edits(subject, source, collect_edits(def_node), def_node.body) do |edit, original|
+        build_mutation(subject, source, edit, original)
       end
-      Analysis.new(mutations: mutations, invalid_count: invalid)
     end
 
     private
@@ -28,13 +25,42 @@ module ActiveMutator
       class_node = find_node(result.value, subject.byte_range.begin, Prism::ClassNode, Prism::ModuleNode)
       raise Error, "subject not found: #{subject.name}" unless class_node
 
-      invalid = 0
-      mutations = collect_class_body_edits(class_node).filter_map do |edit|
-        mutation, valid = build_class_body_mutation(subject, source, edit)
-        invalid += 1 unless valid
-        mutation
+      partition_edits(subject, source, collect_class_body_edits(class_node), class_node.body) do |edit, original|
+        build_class_body_mutation(subject, source, edit, original)
       end
-      Analysis.new(mutations: mutations, invalid_count: invalid)
+    end
+
+    def partition_edits(subject, source, edits, target_node)
+      spans = @suppression.suppressed_spans(target_node)
+      invalid = 0
+      mutations = []
+      skipped = []
+      edits.each do |edit|
+        original = source.byteslice(edit.range)
+        next if edit.replacement == original # no-op guard
+
+        if (rule = @suppression.rule_for_edit(edit, subject, spans))
+          skipped << suppressed_result(subject, source, edit, original, rule)
+        else
+          mutation, valid = yield edit, original
+          invalid += 1 unless valid
+          mutations << mutation if mutation
+        end
+      end
+      Analysis.new(mutations: mutations, invalid_count: invalid, skipped: skipped)
+    end
+
+    def suppressed_result(subject, source, edit, original, rule)
+      mutation = Mutation.new(
+        subject: subject,
+        edit: edit,
+        original_snippet: original,
+        line: source.byteslice(0, edit.range.begin).count("\n") + 1,
+        mutated_file_source: nil,
+        mutated_def_source: nil,
+        mutated_def_line: nil
+      )
+      Result.new(mutation: mutation, status: :skipped, details: rule, rule: rule)
     end
 
     # Depth-first search for the node of one of `types` whose byte range starts
@@ -119,10 +145,7 @@ module ActiveMutator
     # file source so the Mutation shape stays uniform; Worker routes
     # class-body mutants through ClosureReload (whole-file re-eval), never
     # through Inserter's class_eval.
-    def build_class_body_mutation(subject, source, edit)
-      original = source.byteslice(edit.range)
-      return [nil, true] if edit.replacement == original # no-op guard
-
+    def build_class_body_mutation(subject, source, edit, original)
       mutated = Splicer.apply(source, [edit])
       parsed = Prism.parse(mutated)
       return [nil, false] unless parsed.success?
@@ -170,10 +193,7 @@ module ActiveMutator
 
     # Returns [mutation_or_nil, valid_boolean].
     # valid=true with nil mutation means "skipped no-op", which is not an error.
-    def build_mutation(subject, source, edit)
-      original = source.byteslice(edit.range)
-      return [nil, true] if edit.replacement == original # no-op guard
-
+    def build_mutation(subject, source, edit, original)
       mutated = Splicer.apply(source, [edit])
       parsed = Prism.parse(mutated)
       return [nil, false] unless parsed.success?
