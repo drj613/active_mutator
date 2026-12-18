@@ -126,7 +126,10 @@ RSpec.describe ActiveMutator::CLI do
         "Scale timeout budgets from observed worker wall times (default: on)",
         "Record surviving mutants into the acceptance ledger",
         "Skip files matching glob, relative to root (repeatable)",
-        "Deterministically sample the first N mutants",
+        "Deterministically sample N mutants across files (round-robin)",
+        "Cap mutants per file (seeded deterministic pick)",
+        "Cap mutants per source line (seeded deterministic pick)",
+        "Seed for deterministic mutant selection when caps drop mutants (default: 0)",
         "Print the planned mutant list as JSON and exit",
         "Print phase, mutant, and memory lines to stderr",
         "Write run events to FILE as NDJSON, one object per line",
@@ -225,8 +228,26 @@ RSpec.describe ActiveMutator::CLI do
       expect([config.fail_on_no_kills, config.audit_tests]).to eq([true, true])
     end
 
-    it "parses --max-mutants" do
+    it "parses --max-mutants and rejects non-positive values" do
       expect(described_class.parse(["--max-mutants", "50"]).max_mutants).to eq(50)
+      expect(described_class.parse(["--max-mutants", "1"]).max_mutants).to eq(1)
+      expect { described_class.parse(["--max-mutants", "0"]) }
+        .to raise_error(OptionParser::InvalidArgument, /--max-mutants must be >= 1/)
+    end
+
+    it "parses --max-per-file, --max-per-line, and --seed" do
+      defaults = described_class.parse([])
+      expect([defaults.max_per_file, defaults.max_per_line, defaults.seed]).to eq([nil, nil, 0])
+
+      cfg = described_class.parse(["--max-per-file", "7", "--max-per-line", "1", "--seed", "42"])
+      expect([cfg.max_per_file, cfg.max_per_line, cfg.seed]).to eq([7, 1, 42])
+
+      expect(described_class.parse(["--max-per-file", "1"]).max_per_file).to eq(1)
+      expect(described_class.parse(["--max-per-line", "1"]).max_per_line).to eq(1)
+      expect { described_class.parse(["--max-per-file", "0"]) }
+        .to raise_error(OptionParser::InvalidArgument, /--max-per-file must be >= 1/)
+      expect { described_class.parse(["--max-per-line", "0"]) }
+        .to raise_error(OptionParser::InvalidArgument, /--max-per-line must be >= 1/)
     end
 
     it "defaults max_mutants to nil" do

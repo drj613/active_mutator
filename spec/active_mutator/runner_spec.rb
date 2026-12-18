@@ -490,6 +490,83 @@ RSpec.describe ActiveMutator::Runner do
         expect(abort_event).to include(reason: :sigterm)
       end
 
+      it "saves finalized verdicts without pruning when an incremental run aborts before escalation" do
+        class_subject = ActiveMutator::Subject.new(name: "A (class body)", file: "/project/lib/a.rb",
+                                                   byte_range: 0...10, line_range: 1..3,
+                                                   constant_scope: "A", kind: :class_body)
+        cb_mutation = ActiveMutator::Mutation.new(
+          subject: class_subject, edit: ActiveMutator::Edit.new(range: 5...6, replacement: ">=", description: "cb"),
+          original_snippet: ">", line: 2, mutated_file_source: "", mutated_def_source: "x = 1", mutated_def_line: 1
+        )
+        method_killed = ActiveMutator::Result.new(mutation: mutation(line: 1), status: :killed, details: nil)
+        method_survived = ActiveMutator::Result.new(mutation: mutation(line: 2), status: :survived, details: nil)
+        cb_killed = ActiveMutator::Result.new(mutation: cb_mutation, status: :killed, details: nil)
+        cb_carried_survived = ActiveMutator::Result.new(mutation: cb_mutation, status: :survived, details: nil,
+                                                        carried: true)
+        cb_fresh_survived = ActiveMutator::Result.new(mutation: cb_mutation, status: :survived, details: nil,
+                                                      carried: false)
+        all = [method_killed, method_survived, cb_killed, cb_carried_survived, cb_fresh_survived]
+
+        runner = aborting_runner { raise ActiveMutator::Aborted.new(:sigterm, results: all) }
+        runner.instance_variable_set(:@config, config.with(incremental: true))
+        expect(runner).not_to respond_to(:save_aborted_verdicts)
+        verdicts = instance_double(ActiveMutator::VerdictStore, partition: [[], []], save: nil)
+        inputs = instance_double(ActiveMutator::RunInputs, setup: nil, analyze: [], stable?: true)
+        allow(ActiveMutator::RunInputs).to receive(:new).and_return(inputs)
+        allow(ActiveMutator::VerdictStore).to receive(:new).and_return(verdicts)
+
+        expect(runner.call).to eq(143)
+        expect(verdicts).to have_received(:save).with(
+          [method_killed, method_survived, cb_killed, cb_carried_survived], prune: false
+        )
+      end
+
+      it "saves escalated class-body survivors when an incremental run aborts after escalation" do
+        class_subject = ActiveMutator::Subject.new(name: "A (class body)", file: "/project/lib/a.rb",
+                                                   byte_range: 0...10, line_range: 1..3,
+                                                   constant_scope: "A", kind: :class_body)
+        cb_mutation = ActiveMutator::Mutation.new(
+          subject: class_subject, edit: ActiveMutator::Edit.new(range: 5...6, replacement: ">=", description: "cb"),
+          original_snippet: ">", line: 2, mutated_file_source: "", mutated_def_source: "x = 1", mutated_def_line: 1
+        )
+        cb_fresh_survived = ActiveMutator::Result.new(mutation: cb_mutation, status: :survived, details: nil,
+                                                      carried: false)
+        runner = aborting_runner { [cb_fresh_survived] }
+        runner.instance_variable_set(:@config, config.with(incremental: true, audit_tests: true))
+        verdicts = instance_double(ActiveMutator::VerdictStore, partition: [[], []], save: nil)
+        inputs = instance_double(ActiveMutator::RunInputs, setup: nil, analyze: [], stable?: true)
+        allow(ActiveMutator::RunInputs).to receive(:new).and_return(inputs)
+        allow(ActiveMutator::VerdictStore).to receive(:new).and_return(verdicts)
+        allow(runner).to receive(:full_run_for_audit?).and_return(true)
+        allow(runner).to receive(:escalate_class_body_survivors) { |results, *| results }
+        allow(runner).to receive(:audit_tests).and_raise(ActiveMutator::Aborted.new(:sigint, results: [cb_fresh_survived]))
+
+        expect(runner.call).to eq(130)
+        expect(verdicts).to have_received(:save).with([cb_fresh_survived], prune: false)
+      end
+
+      it "skips saving verdicts on abort when inputs drifted or the report already ran" do
+        verdicts = instance_double(ActiveMutator::VerdictStore, partition: [[], []], save: nil)
+        inputs = instance_double(ActiveMutator::RunInputs, setup: nil, analyze: [])
+        allow(inputs).to receive(:stable?).and_return(true, false)
+        allow(ActiveMutator::RunInputs).to receive(:new).and_return(inputs)
+        allow(ActiveMutator::VerdictStore).to receive(:new).and_return(verdicts)
+
+        runner = aborting_runner { raise ActiveMutator::Aborted.new(:sigterm, results: []) }
+        runner.instance_variable_set(:@config, config.with(incremental: true))
+
+        expect(runner.call).to eq(143)
+        expect(verdicts).not_to have_received(:save)
+
+        allow(inputs).to receive(:stable?).and_return(true)
+        reported_runner = aborting_runner { [] }
+        reported_runner.instance_variable_set(:@config, config.with(incremental: true))
+        allow(reported_runner).to receive(:exit_code) { reported_runner.instance_variable_get(:@abort).trip!(:sigterm) }
+
+        expect(reported_runner.call).to eq(143)
+        expect(verdicts).to have_received(:save).once
+      end
+
       it "prints the partial summary when the flag tripped just before the report" do
         runner = aborting_runner do
           flag = runner.instance_variable_get(:@abort)
@@ -1191,20 +1268,88 @@ RSpec.describe ActiveMutator::Runner do
       end
     end
 
-    it "caps mutations at max_mutants before planning" do
+    it "caps pending work items with max_mutants, max_per_file, max_per_line, and seed without charging pre-resolved results" do
       Dir.mktmpdir do |dir|
-        mutations = [mutation(line: 1), mutation(line: 2), mutation(line: 3)]
-        cfg = config.with(root: dir, max_mutants: 2)
-        reporter = instance_double(ActiveMutator::Reporter::Terminal, on_result: nil, summary: nil)
+        line1_a = mutation(line: 1)
+        line1_b = ActiveMutator::Mutation.new(
+          subject: subject_,
+          edit: ActiveMutator::Edit.new(range: 7...8, replacement: "<=", description: "d2"),
+          original_snippet: "<", line: 1,
+          mutated_file_source: "", mutated_def_source: "def x = 1", mutated_def_line: 1
+        )
+        covered = [line1_a, line1_b, mutation(line: 2), mutation(line: 3), mutation(line: 4)]
+        uncovered = mutation(line: 99)
+        all_mutations = covered + [uncovered]
+        cfg = config.with(root: dir, max_mutants: 2, max_per_file: 3, max_per_line: 1, seed: 7)
+        reporter = instance_double(ActiveMutator::Reporter::Json, on_result: nil, summary: nil,
+                                                                     :fingerprints= => nil, :cap_report= => nil)
         runner = described_class.new(cfg, reporter: reporter)
-        stub_call_collaborators(runner, mutations)
+        expect(runner).not_to respond_to(:apply_caps)
+        stub_call_collaborators(runner, all_mutations)
+        allow(runner).to receive(:examples_for_mutation) { |m, _| m.line == 99 ? [] : ["./spec/a_spec.rb[1:1]"] }
         scheduler = instance_double(ActiveMutator::Scheduler, run: [])
         allow(ActiveMutator::Scheduler).to receive(:new).and_return(scheduler)
 
         runner.call
 
+        expected_cap = ActiveMutator::MutantCap.apply(
+          covered,
+          fingerprints: ActiveMutator::Fingerprint.for_mutations(all_mutations, root: dir),
+          max_per_line: 1, max_per_file: 3, max_mutants: 2, seed: 7
+        )
+        expect(expected_cap.dropped_by_file.values.first).to eq(
+          "max_per_line" => 1, "max_per_file" => 1, "max_mutants" => 1
+        )
         expect(scheduler).to have_received(:run) do |items|
-          expect(items.map { |i| i.mutation.line }).to eq([1, 2])
+          expect(items.map(&:mutation)).to eq(expected_cap.mutations)
+        end
+        expect(reporter).to have_received(:cap_report=).with(expected_cap)
+        expect(reporter).to have_received(:summary) do |results, **|
+          expect(results.map { |r| [r.mutation.line, r.status] }).to eq([[99, :uncovered]])
+        end
+      end
+    end
+
+    it "subtracts dropped mutants from the planned count reported on abort" do
+      Dir.mktmpdir do |dir|
+        mutations = [mutation(line: 1), mutation(line: 2), mutation(line: 3)]
+        cfg = config.with(root: dir, max_mutants: 1, seed: 0)
+        reporter = instance_double(ActiveMutator::Reporter::Json, on_result: nil, summary: nil,
+                                                                     :fingerprints= => nil, :cap_report= => nil)
+        runner = described_class.new(cfg, reporter: reporter)
+        stub_call_collaborators(runner, mutations)
+        scheduler = instance_double(ActiveMutator::Scheduler)
+        allow(scheduler).to receive(:run).and_raise(ActiveMutator::Aborted, :sigint)
+        allow(ActiveMutator::Scheduler).to receive(:new).and_return(scheduler)
+
+        expect(runner.call).to eq(130)
+        expect(reporter).to have_received(:summary) do |_, aborted:, **|
+          expect(aborted[:planned]).to eq(1)
+        end
+      end
+    end
+
+    %i[max_per_line max_per_file max_mutants].each do |cap_option|
+      it "applies #{cap_option} when it is the only cap configured" do
+        Dir.mktmpdir do |dir|
+          second_on_line1 = ActiveMutator::Mutation.new(
+            subject: subject_,
+            edit: ActiveMutator::Edit.new(range: 7...8, replacement: "<=", description: "d2"),
+            original_snippet: "<", line: 1,
+            mutated_file_source: "", mutated_def_source: "def x = 1", mutated_def_line: 1
+          )
+          mutations = [mutation(line: 1), second_on_line1]
+          reporter = instance_double(ActiveMutator::Reporter::Json, on_result: nil, summary: nil,
+                                                                       :fingerprints= => nil, :cap_report= => nil)
+          runner = described_class.new(config.with(root: dir, cap_option => 1), reporter: reporter)
+          stub_call_collaborators(runner, mutations)
+          scheduler = instance_double(ActiveMutator::Scheduler, run: [])
+          allow(ActiveMutator::Scheduler).to receive(:new).and_return(scheduler)
+
+          runner.call
+
+          expect(scheduler).to have_received(:run) { |items| expect(items.size).to eq(1) }
+          expect(reporter).to have_received(:cap_report=)
         end
       end
     end
@@ -1813,11 +1958,19 @@ RSpec.describe ActiveMutator::Runner do
         expect(ledger).to have_received(:stale_entries).with(anything, scanned_files: nil)
       end
 
-      it "passes scanned_files: nil when max_mutants truncates the run" do
+      it "passes scanned_files: nil when max_mutants, max_per_file, or max_per_line truncates the run" do
         surviving_scheduler!
         call_runner(accept_survivors: true, max_mutants: 1)
         expect(ledger).to have_received(:accept!).with(anything, anything, scanned_files: nil)
         expect(ledger).to have_received(:stale_entries).with(anything, scanned_files: nil)
+
+        call_runner(accept_survivors: true, max_per_file: 1)
+        expect(ledger).to have_received(:stale_entries).with(anything, scanned_files: nil).twice
+        expect(described_class.new(config.with(max_per_file: 1)).send(:narrowing_flags)).to include("--max-per-file")
+
+        call_runner(accept_survivors: true, max_per_line: 1)
+        expect(ledger).to have_received(:stale_entries).with(anything, scanned_files: nil).exactly(3).times
+        expect(described_class.new(config.with(max_per_line: 1)).send(:narrowing_flags)).to include("--max-per-line")
       end
 
       # #24: --no-class-level drops class_body subjects, so the file's class-body

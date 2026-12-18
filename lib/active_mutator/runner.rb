@@ -189,7 +189,7 @@ module ActiveMutator
     end
 
     def run
-      inputs = RunInputs.new(@config)
+      @inputs = inputs = RunInputs.new(@config)
       inputs.setup if @config.incremental
       @events.phase(:boot) { boot! }
       discovery, analyses = @events.phase(:planning) do
@@ -198,34 +198,32 @@ module ActiveMutator
         [found, analyses]
       end
       subjects = discovery.subjects
-      mutations = analyses.flat_map(&:mutations)
-      mutations = mutations.first(@config.max_mutants) if @config.max_mutants
-      @planned = mutations.size
+      all_mutations = analyses.flat_map(&:mutations)
       @invalid_count = analyses.sum(&:invalid_count)
       # Before the empty-plan exit, so a scoped run that plans nothing warns too.
       audit = @config.audit_tests && full_run_for_audit?
       # Decide emptiness before the baseline: a scoped run that plans nothing
       # has no use for a coverage map, and building one spawns the whole spec
       # suite (#47).
-      if mutations.empty? && (@config.since || @config.subject_filter)
+      if all_mutations.empty? && (@config.since || @config.subject_filter)
         return debug_plan([], []) if @config.debug_plan
 
         return empty_plan_exit(@invalid_count, discovery)
       end
 
-      map = Baseline.new(root: @config.root, spec_paths: @config.spec_paths, events: @events, abort: @abort,
-                         inputs: inputs)
-              .coverage_map(force: @config.force_baseline)
+      @map = map = Baseline.new(root: @config.root, spec_paths: @config.spec_paths, events: @events, abort: @abort,
+                                inputs: inputs)
+                           .coverage_map(force: @config.force_baseline)
       @reporter.coverage_map = map if @reporter.respond_to?(:coverage_map=)
 
-      fingerprints = Fingerprint.for_mutations(mutations, root: @config.root)
+      fingerprints = Fingerprint.for_mutations(all_mutations, root: @config.root)
+      @planned = all_mutations.size
       @reporter.fingerprints = fingerprints if @reporter.respond_to?(:fingerprints=)
       ledger = AcceptedLedger.load(@config.root)
       scanned_files = prune_scope(subjects)
       warn_stale(ledger, fingerprints.values, scanned_files)
 
-      items, pre_results, phase1_ids = plan_work(mutations, map, ledger: ledger, fingerprints: fingerprints)
-      return debug_plan(items, pre_results) if @config.debug_plan
+      items, pre_results, phase1_ids = plan_work(all_mutations, map, ledger: ledger, fingerprints: fingerprints)
 
       @verdicts = if @config.incremental && inputs.stable?(map)
                     VerdictStore.new(@config, map, inputs: inputs)
@@ -234,6 +232,8 @@ module ActiveMutator
         items, carried = @verdicts.partition(items)
         pre_results.concat(carried)
       end
+      items = apply_caps(items, fingerprints)
+      return debug_plan(items, pre_results) if @config.debug_plan
       @killer_memory = KillerMemory.new(@config.root)
 
       # From here on a trip only records its reason. Raised at once, it could
@@ -246,6 +246,7 @@ module ActiveMutator
         stop_if_tripped!(done)
         # Phase 2 runs on its own scheduler (built lazily inside), so pass nil.
         done = escalate_class_body_survivors(done, nil, map, phase1_ids: phase1_ids)
+        @escalated_done = true
         stop_if_tripped!(done)
         done, test_audit = audit_tests(done, nil, map, phase1_ids: phase1_ids) if audit
         stop_if_tripped!(done)
@@ -318,6 +319,7 @@ module ActiveMutator
       @events.emit(:abort, reason: error.reason, in_flight: error.in_flight, planned: @planned,
                            counts: counts, score: Reporter::Terminal.total_score(counts))
       unless @reported
+        save_aborted_verdicts(error.results)
         @reporter.summary(error.results, invalid_count: @invalid_count || 0,
                                          aborted: { reason: error.reason, in_flight: error.in_flight, planned: @planned })
       end
@@ -670,6 +672,8 @@ module ActiveMutator
       flags << "--since/--changed" if @config.since
       flags << "--subject" if @config.subject_filter
       flags << "--max-mutants" if @config.max_mutants
+      flags << "--max-per-file" if @config.max_per_file
+      flags << "--max-per-line" if @config.max_per_line
       flags
     end
 
@@ -691,6 +695,31 @@ module ActiveMutator
       return if survivors.empty?
 
       ledger.accept!(survivors, fingerprints.values, scanned_files: scanned_files)
+    end
+
+    def apply_caps(items, fingerprints)
+      return items unless @config.max_per_line || @config.max_per_file || @config.max_mutants
+
+      by_mutation = items.to_h { |i| [i.mutation, i] }
+      cap_result = MutantCap.apply(items.map(&:mutation), fingerprints: fingerprints,
+                                                          max_per_line: @config.max_per_line,
+                                                          max_per_file: @config.max_per_file,
+                                                          max_mutants: @config.max_mutants,
+                                                          seed: @config.seed)
+      @planned -= cap_result.dropped_total
+      @reporter.cap_report = cap_result if @reporter.respond_to?(:cap_report=)
+      cap_result.mutations.map { |m| by_mutation.fetch(m) }
+    end
+
+    def save_aborted_verdicts(results)
+      return unless @verdicts && @inputs.stable?(@map)
+
+      final = if @escalated_done
+                results
+              else
+                results.reject { |r| !r.carried && r.status == :survived && r.mutation.subject.class_body? }
+              end
+      @verdicts.save(final, prune: false)
     end
 
     def debug_plan(items, pre_results)

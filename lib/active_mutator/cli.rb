@@ -31,7 +31,7 @@ module ActiveMutator
         preload_helper: nil, serial_patterns: ["spec/system/", "spec/features/"],
         spec_paths: ["spec"],
         browser_boot_seconds: 15.0, accept_survivors: false, exclude: [],
-        max_mutants: nil, debug_plan: false, fail_at: nil, fail_at_covered: nil, adaptive_timeout: true,
+        max_mutants: nil, max_per_file: nil, max_per_line: nil, seed: 0, debug_plan: false, fail_at: nil, fail_at_covered: nil, adaptive_timeout: true,
         operators: [], class_level: true, class_level_closure_cap: 10, allow_empty: false,
         diagnostics: false, events_file: nil, sample_interval: 5.0, max_rss: nil, audit_tests: false,
         fail_on_no_kills: false, markdown_per_file: 7
@@ -82,7 +82,21 @@ module ActiveMutator
         o.on("--[no-]adaptive-timeout", "Scale timeout budgets from observed worker wall times (default: on)") { |v| options[:adaptive_timeout] = v }
         o.on("--accept-survivors", "Record surviving mutants into the acceptance ledger") { options[:accept_survivors] = true }
         o.on("--exclude PAT", "Skip files matching glob, relative to root (repeatable)") { |v| options[:exclude] << v }
-        o.on("--max-mutants N", Integer, "Deterministically sample the first N mutants") { |v| options[:max_mutants] = v }
+        o.on("--max-mutants N", Integer, "Deterministically sample N mutants across files (round-robin)") do |v|
+          raise OptionParser::InvalidArgument, "--max-mutants must be >= 1" unless v >= 1
+          options[:max_mutants] = v
+        end
+        o.on("--max-per-file N", Integer, "Cap mutants per file (seeded deterministic pick)") do |v|
+          raise OptionParser::InvalidArgument, "--max-per-file must be >= 1" unless v >= 1
+          options[:max_per_file] = v
+        end
+        o.on("--max-per-line N", Integer, "Cap mutants per source line (seeded deterministic pick)") do |v|
+          raise OptionParser::InvalidArgument, "--max-per-line must be >= 1" unless v >= 1
+          options[:max_per_line] = v
+        end
+        o.on("--seed N", Integer, "Seed for deterministic mutant selection when caps drop mutants (default: 0)") do |v|
+          options[:seed] = v
+        end
         o.on("--debug-plan", "Print the planned mutant list as JSON and exit") { options[:debug_plan] = true }
         o.on("--audit-tests", "After a full run, find tests that cover killed mutants but never kill one " \
                               "(slower; meant for nightly runs)") { options[:audit_tests] = true }

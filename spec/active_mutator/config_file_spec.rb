@@ -241,6 +241,18 @@ RSpec.describe ActiveMutator::ConfigFile do
     expect { described_class.load(root) }.to raise_error(ActiveMutator::Error, ".active_mutator.yml: events_file must be a string")
   end
 
+  it "accepts max_mutants, max_per_file, max_per_line, and seed" do
+    write_config("max_mutants: 30\nmax_per_file: 7\nmax_per_line: 1\nseed: 9\n")
+    expect(described_class.load(root)).to eq(max_mutants: 30, max_per_file: 7, max_per_line: 1, seed: 9)
+
+    write_config("max_per_file: 0\n")
+    expect { described_class.load(root) }.to raise_error(ActiveMutator::Error, /max_per_file must be >= 1/)
+    write_config("max_per_line: 0\n")
+    expect { described_class.load(root) }.to raise_error(ActiveMutator::Error, /max_per_line must be >= 1/)
+    write_config("seed: nope\n")
+    expect { described_class.load(root) }.to raise_error(ActiveMutator::Error, /seed must be an integer/)
+  end
+
   it "accepts markdown_per_file as a positive integer" do
     write_config("markdown_per_file: 12\nformat: markdown\n")
     expect(described_class.load(root)).to eq(markdown_per_file: 12, format: :markdown)

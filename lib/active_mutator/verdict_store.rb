@@ -48,13 +48,14 @@ module ActiveMutator
     def save(results, prune:)
       by_mutation = {}.compare_by_identity
       results.each { |result| by_mutation[result.mutation] = result }
-      updates = @keys.to_h do |mutation, (key, signature)|
-        result = by_mutation.fetch(mutation)
-        entry = if signature && !@inconclusive[mutation] && STATUSES.value?(result.status)
-                  { signature: signature, status: result.status, details: result.details,
-                    killed_by: result.killed_by, passed: result.passed, ignored: result.ignored }
-                end
-        [key, entry]
+      updates = {}
+      @keys.each do |mutation, (key, signature)|
+        next unless (result = by_mutation[mutation])
+
+        updates[key] = if signature && !@inconclusive[mutation] && STATUSES.value?(result.status)
+                         { signature: signature, status: result.status, details: result.details,
+                           killed_by: result.killed_by, passed: result.passed, ignored: result.ignored }
+                       end
       end
       FileUtils.mkdir_p(File.dirname(@path))
       AtomicFile.write(@path) do
