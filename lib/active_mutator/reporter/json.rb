@@ -10,12 +10,13 @@ module ActiveMutator
         "excluded" => %w[accepted skipped].freeze
       }.freeze
 
-      attr_writer :fingerprints
+      attr_writer :fingerprints, :cap_report
 
-      def initialize(root: nil, out: $stdout, fingerprints: nil)
+      def initialize(root: nil, out: $stdout, fingerprints: nil, cap_report: nil)
         @root = root
         @out = out
         @fingerprints = fingerprints
+        @cap_report = cap_report
       end
 
       def on_result(result); end
@@ -41,6 +42,8 @@ module ActiveMutator
           "invalid" => invalid_count,
           "operators" => OperatorStats.call(results),
           "results" => results.map { |r| serialize(r, fps) },
+          "capped" => @cap_report ? @cap_report.dropped_total : 0,
+          "capped_files" => @cap_report ? @cap_report.dropped_by_file : {},
           "in_flight" => aborted ? aborted[:in_flight] : [],
           "planned" => aborted ? aborted[:planned] : results.size,
           "exit_reason" => exit_reason(counts, empty_plan, aborted, test_audit),

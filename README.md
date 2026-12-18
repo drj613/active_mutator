@@ -303,9 +303,24 @@ status file is excluded when the suite does not use it to select examples.
 Entries have no age limit. Plain and incremental runs share the coverage cache.
 A different absolute checkout path rebuilds coverage before checking verdicts.
 
-Timeouts, errors, and skipped mutants run again. Coverage and accepted mutants
-are evaluated from the current plan. The summary counts carried verdicts, and
-`--format json` marks them with `"carried": true`.
+Timeouts, errors, and skipped mutants run again (timeouts and errors are not
+cached and count against the cap budget on subsequent runs). Coverage and
+accepted mutants are evaluated from the current plan. The summary counts
+carried verdicts, and `--format json` marks them with `"carried": true`.
+Mutant caps (`--max-mutants`, `--max-per-file`, `--max-per-line`) apply only to
+mutants that still need running after reused verdicts and pre-resolved mutants
+are set aside, so re-running a capped `--incremental` command resumes the
+remaining mutants while still reporting carried verdicts; resuming a capped
+range requires `--incremental` (a `--force-baseline` run without
+`--incremental` neither reuses nor saves verdicts, so pass both flags together
+to rebuild coverage while keeping verdict reuse). `--format json` reports the
+number of mutants left out in `"capped"` (`0` when uncapped) and per-file
+counts in `"capped_files"`. Because `"planned"` includes carried verdicts,
+callers should check `"capped" > 0` rather than comparing `"planned"` to
+`--max-mutants`. Aborted `--incremental` runs (`SIGTERM`, `SIGINT`,
+`--max-rss`) save finalized verdicts completed before the abort without pruning
+untouched entries (excluding un-escalated class-body survivors if Phase 2 has
+not finished).
 
 An unscoped `--incremental --audit-tests` run uses cached audit evidence and runs
 any remaining checks. Baseline coverage misses dependencies used only during
@@ -402,7 +417,10 @@ projects used to tell a docs-only PR from a broken `--since` range.
 | `--since-exact REF` | none | mutate methods changed directly against REF (two-dot diff) |
 | `--subject EXPR` | none | subject expression, e.g. `Foo#bar`, `Foo::Bar`, `Foo::Bar*`, `Foo#*`, `Foo.*` |
 | `--exclude PAT` | none | skip files matching glob during subject discovery (repeatable, gitignore-like) |
-| `--max-mutants N` | none | deterministic sample of the first N mutants (quick smoke run on huge scopes; accepted/uncovered mutants count against N) |
+| `--max-mutants N` | none | deterministic round-robin sample of N mutants across files (uses `--seed`) |
+| `--max-per-file N` | none | cap mutants per file with a seeded deterministic pick |
+| `--max-per-line N` | none | cap mutants per source line with a seeded deterministic pick |
+| `--seed N` | `0` | seed for deterministic selection when caps drop mutants |
 | `--debug-plan` | off | print planned mutants as JSON and exit without running |
 | `--allow-empty` | off | forgive an empty `--since`/`--subject` plan, but only when the `--since` diff changed no code in a candidate source file (default: warn and exit 1) |
 | `--format terminal\|json\|stryker-json\|github\|markdown` | terminal | report format |
@@ -453,7 +471,8 @@ SimpleCov.start "rails" unless ENV["ACTIVE_MUTATOR"]
 Put team-wide settings in `.active_mutator.yml` at the project root; CLI
 flags override file values (`--require` and `--exclude` add to the file's
 lists; the first `--serial-pattern` replaces them). Recognized keys:
-`jobs`, `format`, `markdown_per_file` (integer, default `7`), `timeout_factor`, `timeout_floor`,
+`jobs`, `format`, `markdown_per_file` (integer, default `7`), `max_mutants`,
+`max_per_file`, `max_per_line`, `seed` (integer, default `0`), `timeout_factor`, `timeout_floor`,
 `browser_boot_seconds`, `fail_at`, `fail_at_covered`, `exclude`, `serial_patterns`,
 `spec_paths` (where spec files live, relative to the project root;
 replaces the default `spec`),

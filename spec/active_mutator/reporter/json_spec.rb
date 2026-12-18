@@ -104,6 +104,21 @@ RSpec.describe ActiveMutator::Reporter::Json do
     expect(parsed["operators"].values).to all(include("killed", "survived", "equivalent_rate"))
   end
 
+  it "reports the total dropped count and per-file dropped counts when cap_report is provided" do
+    res = result_with(:survived, nil)
+    cap = ActiveMutator::MutantCap::Result.new(
+      mutations: [res.mutation],
+      dropped_by_file: { "lib/calculator.rb" => { "max_per_line" => 2, "max_per_file" => 1, "max_mutants" => 0 } }
+    )
+    capped_json = described_class.new(out: out, cap_report: cap)
+    capped_json.summary([res], invalid_count: 0)
+    data = JSON.parse(out.string)
+    expect(data["capped"]).to eq(3)
+    expect(data["capped_files"]).to eq(
+      "lib/calculator.rb" => { "max_per_line" => 2, "max_per_file" => 1, "max_mutants" => 0 }
+    )
+  end
+
   it "reports exit_reason clean when nothing survives" do
     reporter.summary([], invalid_count: 0)
     expect(JSON.parse(out.string)["exit_reason"]).to eq("clean")
@@ -129,6 +144,8 @@ RSpec.describe ActiveMutator::Reporter::Json do
       "invalid" => 0,
       "operators" => {},
       "results" => [],
+      "capped" => 0,
+      "capped_files" => {},
       "in_flight" => [],
       "planned" => 0,
       "exit_reason" => "empty_plan",

@@ -33,10 +33,10 @@ RSpec.describe ActiveMutator::Runner, "incremental cache" do
     end
   end
 
-  def run_incremental(events: ActiveMutator::Events.new, incremental: true)
+  def run_incremental(events: ActiveMutator::Events.new, incremental: true, extra_flags: [])
     out = StringIO.new
     reporter = ActiveMutator::Reporter::Json.new(out: out)
-    flags = %w[--jobs 1]
+    flags = ["--jobs", "1", *extra_flags]
     flags << "--incremental" if incremental
     config = ActiveMutator::CLI.parse(flags)
     expect(config.incremental).to eq(incremental)
@@ -120,5 +120,90 @@ RSpec.describe ActiveMutator::Runner, "incremental cache" do
     drift = true
     expect(runner.call).to eq(0)
     expect(run_incremental.fetch("carried")).to be_positive
+  end
+
+  it "applies --max-mutants after verdict reuse so capped incremental runs resume" do
+    scaler = File.join(@root, "lib", "scaler.rb")
+    File.write(@source, "class Counter\n  def count(a, b)\n    a > 0 && b >= 2\n  end\nend\n")
+    File.write(scaler, "class Scaler\n  def scale(x)\n    x >= 3\n  end\nend\n")
+    id = "./spec/counter_spec.rb[1:1]"
+    allow(ActiveMutator::Baseline).to receive(:new).and_wrap_original do |original, **options|
+      original.call(**options).tap do |baseline|
+        allow(baseline).to receive(:run_rspec) do |path|
+          @baseline_runs += 1
+          File.write(path, JSON.generate("version" => 2,
+                                         "records" => { id => [[@source, 3], [scaler, 3]] },
+                                         "times" => { id => 0.1 }))
+          true
+        end
+      end
+    end
+
+    full = run_incremental(incremental: false)
+    total = full.fetch("planned")
+    expect(total).to be_between(7, 12)
+    expect(full.fetch("counts").fetch("killed")).to eq(total)
+    expect(full.fetch("capped")).to eq(0)
+
+    starts1 = []
+    bus1 = ActiveMutator::Events.new.subscribe { |event| starts1 << event.type if event.type == :mutant_start }
+    run1 = run_incremental(events: bus1, extra_flags: %w[--max-mutants 6])
+    expect(starts1.size).to eq(6)
+    expect(run1.fetch("carried")).to eq(0)
+    expect(run1.fetch("planned")).to eq(6)
+    expect(run1.fetch("capped")).to eq(total - 6)
+    expect(run1.fetch("capped_files").values.sum { |counts| counts.values.sum }).to eq(total - 6)
+
+    starts2 = []
+    bus2 = ActiveMutator::Events.new.subscribe { |event| starts2 << event.type if event.type == :mutant_start }
+    run2 = run_incremental(events: bus2, extra_flags: %w[--max-mutants 6])
+    expect(starts2.size).to eq(total - 6)
+    expect(run2.fetch("carried")).to eq(6)
+    expect(run2.fetch("planned")).to eq(total)
+    expect(run2.fetch("capped")).to eq(0)
+    expect(run2.fetch("capped_files")).to eq({})
+
+    starts3 = []
+    bus3 = ActiveMutator::Events.new.subscribe { |event| starts3 << event.type if event.type == :mutant_start }
+    run3 = run_incremental(events: bus3, extra_flags: %w[--max-mutants 6])
+    expect(starts3).to be_empty
+    expect(run3.fetch("carried")).to eq(total)
+    expect(run3.fetch("planned")).to eq(total)
+    expect(run3.fetch("capped")).to eq(0)
+    expect(run3.fetch("capped_files")).to eq({})
+  end
+
+  it "saves finished verdicts when an incremental run aborts mid-run so the next run carries them" do
+    File.write(@source, "class Counter\n  def count(a, b)\n    a > 0 && b >= 2\n  end\nend\n")
+    id = "./spec/counter_spec.rb[1:1]"
+    allow(ActiveMutator::Baseline).to receive(:new).and_wrap_original do |original, **options|
+      original.call(**options).tap do |baseline|
+        allow(baseline).to receive(:run_rspec) do |path|
+          @baseline_runs += 1
+          File.write(path, JSON.generate("version" => 2, "records" => { id => [[@source, 3]] },
+                                         "times" => { id => 0.1 }))
+          true
+        end
+      end
+    end
+
+    abort_bus = ActiveMutator::Events.new
+    seen = 0
+    abort_config = ActiveMutator::CLI.parse(%w[--incremental --jobs 1])
+    abort_runner = described_class.new(abort_config, events: abort_bus,
+                                                     reporter: ActiveMutator::Reporter::Json.new(out: StringIO.new))
+    abort_bus.subscribe do |event|
+      if event.type == :mutant_end
+        seen += 1
+        abort_runner.instance_variable_get(:@abort).trip!(:sigterm) if seen == 2
+      end
+    end
+
+    expect(abort_runner.call).to eq(143)
+    expect(seen).to eq(2)
+
+    warm = run_incremental
+    expect(warm.fetch("carried")).to eq(2)
+    expect(warm.fetch("planned")).to be > 2
   end
 end
